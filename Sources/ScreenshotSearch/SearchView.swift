@@ -238,6 +238,7 @@ private struct Footer: View {
 enum Excerpt {
     static func text(of result: SearchResult) -> AttributedString {
         let lines = result.shot.lines
+        guard !result.shot.isUnreadable else { return quiet("읽지 못한 이미지") }
         guard result.shot.width > 0 || !lines.isEmpty else { return quiet("아직 읽지 않았습니다") }
         guard !lines.isEmpty else { return quiet("글자가 없는 이미지") }
         guard !result.highlights.isEmpty else {

@@ -70,6 +70,8 @@ public struct Shot: Sendable, Identifiable, Equatable {
     public let width: Int
     public let height: Int
     public let lines: [TextLine]
+    /// 깨졌거나 너무 큰 이미지라 읽기를 포기했다.
+    public let isUnreadable: Bool
 }
 
 /// 결과 한 줄에서 굵게 표시할 곳.

@@ -22,9 +22,12 @@ public actor Library {
     public static let standardLocation = URL.applicationSupportDirectory.appending(path: "ScreenshotSearch/library.sqlite")
 
     /// `url`이 nil이면 메모리에만 만든다(시험용).
-    public init(at url: URL?) throws {
+    public init(at url: URL?) throws { try self.init(at: url, waiting: 5_000) }
+
+    /// 다른 프로세스가 색인을 쓰고 있으면 `waiting`밀리초까지 기다린다.
+    init(at url: URL?, waiting: Int32) throws {
         if let url { try Self.prepareFile(at: url) }
-        database = try Database(path: url?.path(percentEncoded: false) ?? ":memory:")
+        database = try Database(path: url?.path(percentEncoded: false) ?? ":memory:", waiting: waiting)
         try database.execute("""
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
@@ -302,7 +305,7 @@ public actor Library {
 
     private func shot(_ id: Int64) throws -> Shot? {
         try database.rows("""
-            SELECT shot.id, folder.path, shot.path, shot.taken, shot.width, shot.height, reading.text, reading.boxes
+            SELECT shot.id, folder.path, shot.path, shot.taken, shot.width, shot.height, reading.text, reading.boxes, shot.state
             FROM shot JOIN folder ON folder.id = shot.folder LEFT JOIN reading ON reading.shot = shot.id WHERE shot.id = ?1
             """, [.integer(id)]) { row in
             let texts = (row.text(6) ?? "").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -313,7 +316,7 @@ public actor Library {
             return Shot(id: row.integer(0),
                         url: URL(filePath: row.text(1) ?? "", directoryHint: .isDirectory).appending(path: row.text(2) ?? ""),
                         taken: Date(timeIntervalSince1970: row.real(3)),
-                        width: Int(row.integer(4)), height: Int(row.integer(5)), lines: lines)
+                        width: Int(row.integer(4)), height: Int(row.integer(5)), lines: lines, isUnreadable: State(rawValue: row.integer(8)) == .failed)
         }.first
     }
 }

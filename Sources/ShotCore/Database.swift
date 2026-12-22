@@ -13,7 +13,7 @@ final class Database {
     private var handle: OpaquePointer?
     private var statements: [String: Statement] = [:]
 
-    init(path: String) throws {
+    init(path: String, waiting: Int32 = 5_000) throws {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
         guard sqlite3_open_v2(path, &handle, flags, nil) == SQLITE_OK else {
             let error = failure()
@@ -21,7 +21,7 @@ final class Database {
             handle = nil
             throw error
         }
-        sqlite3_busy_timeout(handle, 5_000)
+        sqlite3_busy_timeout(handle, waiting)
     }
 
     deinit {

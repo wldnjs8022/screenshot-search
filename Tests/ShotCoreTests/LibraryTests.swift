@@ -200,6 +200,7 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
         for _ in 1...Library.maximumAttempts { #expect(try await library.nextJob() != nil) }
         #expect(try await library.nextJob() == nil)
         #expect(try await library.counts().failed == 1)
+        #expect(try await library.search("").results.map(\.shot.isUnreadable) == [true])
         try await library.reconcile(folder: folder, with: [stamp("a.png", file: 1, modified: 5)])
         #expect(try await library.nextJob() != nil)
     }
@@ -260,7 +261,7 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
     @Test func deletedTextIsCleanedLaterWhenSomeoneIsReading() async throws {
         let place = FileManager.default.temporaryDirectory.appending(path: "shot-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: place) }
-        let file = place.appending(path: "library.sqlite"), library = try Library(at: file)
+        let file = place.appending(path: "library.sqlite"), library = try Library(at: file, waiting: 100)
         let folder = try await library.addFolder(URL(filePath: "/가짜")).id
         try await library.reconcile(folder: folder, with: [stamp("a.png", file: 1)])
         try await library.save(reading("ωжѯ"), for: try #require(try await library.nextJob()))
@@ -279,7 +280,7 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
 
     @Test func saysSoWhenTextCouldNotBeRemoved() async throws {
         let place = try TemporaryFolder(), file = place.file("library.sqlite")
-        let library = try Library(at: file)
+        let library = try Library(at: file, waiting: 100)
         let folder = try await library.addFolder(URL(filePath: "/가짜")).id
         try await library.reconcile(folder: folder, with: [stamp("a.png", file: 1)])
         let other = try Database(path: file.path(percentEncoded: false))
