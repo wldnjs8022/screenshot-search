@@ -87,8 +87,13 @@ import SwiftUI
         await count()
     }
 
-    /// 폴더마다 이미지를 센다. 그동안 찍은 것도 들어가도록 설정 창을 열 때마다 부른다.
-    func count() async { for folder in folders { contents[folder.id] = try? await indexer.count(in: folder.path) } }
+    /// 설정 창을 열 때마다 부른다. 그동안 찍은 이미지와, 시스템 설정에서 바꾼 로그인 항목을 반영한다.
+    func refresh() async {
+        opensAtLogin = SMAppService.mainApp.status == .enabled
+        await count()
+    }
+
+    private func count() async { for folder in folders { contents[folder.id] = try? await indexer.count(in: folder.path) } }
 
     // MARK: 단축키와 로그인
 

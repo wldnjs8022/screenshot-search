@@ -201,6 +201,13 @@ final class ComposingCell: NSTextFieldCell {
     lazy var editor: ComposingEditor = {
         let editor = ComposingEditor(frame: .zero)
         editor.isFieldEditor = true
+        // 찾는 말을 macOS가 고치거나 이어서 써 주면 안 된다.
+        editor.inlinePredictionType = .no
+        editor.isAutomaticTextCompletionEnabled = false
+        editor.isAutomaticSpellingCorrectionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
         return editor
     }()
     override func fieldEditor(for controlView: NSView) -> NSTextView? { editor }

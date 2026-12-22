@@ -138,7 +138,7 @@ final class SettingsWindow: NSWindow {
             window.center()
             settingsWindow = window
         }
-        Task { await settings.count() }
+        Task { await settings.refresh() }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
     }

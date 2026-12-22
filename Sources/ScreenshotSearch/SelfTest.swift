@@ -185,18 +185,21 @@ import SwiftUI
         _ = wait { model.answered == "공복 혈닥" }
         check("다르게 찾았으면 그것도 알린다", heard.first?.hasPrefix("‘공복 혈닥’ 대신 ‘공복 혈당’으로 찾았습니다. ") == true, "\(heard)")
 
-        // 목록은 새로 찾을 때만 맨 위로 돌아간다. 창을 다시 열어 골라 둔 것이 남아 있으면 그 자리에 둔다.
-        model.query = "예약"
-        _ = wait { model.answered == "예약" }
-        let round = model.round
-        model.move(by: 2)
-        let third = model.selection
+        // 창을 닫았다 다시 열면 골라 둔 것이 보이는 자리에서, 버렸던 그림도 다시 읽어서 보여준다. 새로 찾으면 맨 위에서 시작한다.
+        func scrolled() -> CGFloat { panel.contentView?.firstScrollView?.contentView.bounds.minY ?? -1 }
+        model.query = "이"
+        _ = wait { model.answered == "이" }
+        model.move(by: 12)
+        let far = model.selection
+        func isShown() -> Bool { scrolled() > 100 && far.flatMap { model.images.thumbnails[$0] } != nil }
+        check("고른 줄까지 목록이 따라간다", far != model.results.first?.id && wait(until: isShown), "\(scrolled())")
+        model.images.clear()
         model.restart()
         var isDone = false
         model.whenAnswered { isDone = true }
-        check("창을 다시 열어도 고른 것이 남아 있다", wait { isDone } && model.selection == third && model.round == round)
-        model.query = "예약 "
-        check("새로 찾으면 맨 위에서 시작한다", wait { model.answered == "예약 " } && model.round == round + 1 && model.selection == model.results.first?.id)
+        check("창을 다시 열어도 고른 것이 보인다", wait { isDone } && model.selection == far && wait(until: isShown), "\(scrolled())")
+        model.query = "이 "
+        check("새로 찾으면 맨 위에서 시작한다", wait { model.answered == "이 " && scrolled() == 0 } && model.selection == model.results.first?.id, "\(scrolled())")
 
         model.query = ""
         spin(0.05)
@@ -323,4 +326,8 @@ import SwiftUI
         view.cacheDisplay(in: view.bounds, to: picture)
         return (try? picture.representation(using: .png, properties: [:])?.write(to: file)) != nil
     }
+}
+
+private extension NSView {
+    var firstScrollView: NSScrollView? { (self as? NSScrollView) ?? subviews.lazy.compactMap(\.firstScrollView).first }
 }

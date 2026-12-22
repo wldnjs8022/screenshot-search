@@ -56,6 +56,8 @@ private struct ResultList: View {
                     ScrollView {
                         LazyVStack(spacing: 2) { rows }.padding(8)
                     }
+                    .onAppear { if let id = model.selection { scroll.scrollTo(id) } }
+                    // 남아 있는 줄은 다시 그리지 않는다. 창을 닫으며 버린 그림도, 하루가 지난 "오늘"도 그대로 남고, 새 검색어의 결과가 중간부터 보인다.
                     .id(model.round)
                     .onChange(of: model.selection) { _, id in if let id { scroll.scrollTo(id) } }
                 }

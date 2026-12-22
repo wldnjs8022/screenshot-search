@@ -15,7 +15,7 @@ import ShotCore
     private(set) var pointedLine: Int?
     private(set) var problem: String? { didSet { if let problem { announce(problem) } } }
     private(set) var status = Indexer.Status()
-    /// 목록을 맨 위에서 다시 시작해야 할 때마다 늘어난다.
+    /// 새로 찾거나 창을 새로 열 때마다 늘어난다. 그때마다 목록을 처음부터 다시 그린다.
     private(set) var round = 0
     let images = ImageStore()
 
@@ -99,7 +99,7 @@ import ShotCore
         select(keeps ? selection : results.first?.id)
         if isFresh {
             isFresh = false
-            if !keeps { round += 1 }
+            round += 1
             announce(results.isEmpty ? reasons.joined(separator: ". ") : [notice, "\(results.count.formatted())장"].compactMap(\.self).joined(separator: ". "))
         }
         if let action = afterAnswer { afterAnswer = nil; action() }
