@@ -142,6 +142,17 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
         }
     }
 
+    /// 첫 두 글쇠가 바뀐 말은 글의 맨 앞에서도 가운데에서도 고친다.
+    @Test(arguments: [("ㅖㅇ약", "예약"), ("ㅗㅁ니터", "모니터"), ("ㅛㅇ금", "요금"), ("ㅗㅎㅏㄴ율", "환율"), ("ocnflict", "conflict"), ("ilcense", "license")])
+    func correctsSwappedFirstKeys(_ typed: String, _ word: String) async throws {
+        for text in ["\(word) 확인", "숙소 \(word) 확인", "새 소식\n\(word)"] {
+            let (library, _) = try await makeLibrary([text, "배송 조회"])
+            let found = try await library.search(typed)
+            #expect(names(found) == ["0"], "\(text)")
+            #expect(found.kind == .corrected && found.reading == word)
+        }
+    }
+
     /// 무엇으로 찾았다고 적은 말이 첫 결과에 정말로 있어야 한다.
     @Test func namesAWordThatIsThere() async throws {
         let (library, _) = try await makeLibrary(["모니터 추천", "모니터 세일", "모니터 받침대", "모니카 중고 앨범"])
