@@ -8,7 +8,7 @@ enum Highlighter {
         guard !words.isEmpty, !lines.isEmpty else { return [] }
         let text = lines.map(\.text).joined(separator: "\n")
         let scalars = Array(text.unicodeScalars)
-        let prepared = SearchText(text, spaces: .droppedNextToHangul).keys()
+        let prepared = SearchText(text).keys()
 
         var marked = [Bool](repeating: false, count: scalars.count)
         var found = 0

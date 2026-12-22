@@ -19,7 +19,7 @@ final class TemporaryFolder {
 
 /// 글자를 적은 이미지를 만든다. 위치는 왼쪽 위에서 잰 픽셀.
 private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height: Int, size: Double, dotsPerInch: Double = 144,
-                  orientation: Int = 1, transparent: Bool = false, to url: URL) throws {
+                  orientation: Int = 1, transparent: Bool = false, gray: Double = 0.1, to url: URL) throws {
     let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     if !transparent {
@@ -30,7 +30,7 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
     for (text, x, y) in texts {
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0.1, alpha: 1),
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: gray, alpha: 1),
         ]))
         context.textPosition = CGPoint(x: x, y: Double(height) - y - size)
         CTLineDraw(line, context)
@@ -97,8 +97,10 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
 
     @Test func transparentAndRotatedImages() throws {
         let folder = try TemporaryFolder()
-        try draw([("투명한 배경의 글자", x: 60, y: 60)], width: 900, height: 300, size: 40, transparent: true, to: folder.file("clear.png"))
-        #expect(try TextReader.read(folder.file("clear.png")).lines.map(\.text) == ["투명한 배경의 글자"])
+        for gray in [0.0, 1.0] {
+            try draw([("투명한 배경의 글자", x: 60, y: 60)], width: 900, height: 300, size: 40, transparent: true, gray: gray, to: folder.file("clear.png"))
+            #expect(try TextReader.read(folder.file("clear.png")).lines.map(\.text) == ["투명한 배경의 글자"])
+        }
         // 방향 정보만 바꾼 파일은 세로로 세워서 읽는다.
         try draw([("돌아간 사진", x: 60, y: 60)], width: 900, height: 300, size: 40, orientation: 6, to: folder.file("turned.png"))
         let turned = try TextReader.read(folder.file("turned.png"))
@@ -139,9 +141,24 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
         await #expect(throws: Worker.Failure.tookTooLong) { try await shell("read line; exec sleep 30", timeout: 0.3).read(URL(filePath: "/a.png")) }
     }
 
+    /// 쉬는 동안 죽은 프로세스에 쓰더라도 앱은 끝나지 않는다.
+    @Test func survivesAProcessThatDiedWhileIdle() async throws {
+        let worker = shell("read line; echo '\(answer)'")
+        for _ in 0..<20 { _ = try? await worker.read(URL(filePath: "/a.png")) }
+        await worker.rest()
+        #expect(try await worker.read(URL(filePath: "/a.png")).width == 1)
+    }
+
+    @Test func tellsABrokenReaderFromABadImage() async throws {
+        #expect(await shell(#"while read line; do echo '{"problem":"notAnImage"}'; done"#).isWorking())
+        #expect(await !shell("exit 1").isWorking())
+        #expect(await !Worker(executable: URL(filePath: "/없는/파일")).isWorking())
+    }
+
     @Test func reportsWhatCannotBeRead() async throws {
         let worker = shell(#"while read line; do echo '{"problem":"notAnImage"}'; done"#)
-        await #expect(throws: Worker.Failure.unreadable("notAnImage")) { try await worker.read(URL(filePath: "/a.png")) }
+        await #expect(throws: Worker.Failure.unreadable(.notAnImage)) { try await worker.read(URL(filePath: "/a.png")) }
+        await #expect(throws: Worker.Failure.notPermitted) { try await shell(#"read line; echo '{"problem":"notPermitted"}'"#).read(URL(filePath: "/a.png")) }
         await #expect(throws: (any Error).self) { try await shell("read line; echo 이상한 답").read(URL(filePath: "/a.png")) }
         await #expect(throws: (any Error).self) { try await Worker(executable: URL(filePath: "/없는/파일")).read(URL(filePath: "/a.png")) }
     }
@@ -154,7 +171,8 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
         let tool = Bundle(for: TemporaryFolder.self).bundleURL.deletingLastPathComponent().appending(path: "shotsearch")
         let worker = Worker(executable: tool)
         #expect(try await worker.read(file).lines.map(\.text) == ["진료 예약 확인"])
-        await #expect(throws: Worker.Failure.unreadable("notAnImage")) { try await worker.read(folder.file("없음.png")) }
+        await #expect(throws: Worker.Failure.unreadable(.notAnImage)) { try await worker.read(folder.file("없음.png")) }
+        #expect(await worker.isWorking())
         #expect(try await worker.read(file).lines.count == 1)
     }
 }

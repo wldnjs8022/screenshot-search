@@ -7,11 +7,19 @@ import Vision
 ///
 /// Vision은 드물게 프로세스째 죽는다. 그래서 앱은 이것을 직접 부르지 않고, 따로 띄운 프로세스(`Worker`)에서 돌린다.
 public enum TextReader {
-    public enum Failure: Error { case notAnImage, tooLarge, outOfMemory }
+    public enum Failure: String, Error, Codable {
+        case notAnImage, tooLarge, outOfMemory, couldNotRecognize
+        /// macOS가 이 폴더를 읽게 해 주지 않았다. 파일 탓이 아니다.
+        case notPermitted
+    }
 
     private static let maximumPixels = 200_000_000
 
     public static func read(_ url: URL) throws -> Reading {
+        let file = open(url.path(percentEncoded: false), O_RDONLY)
+        guard file >= 0 else { throw errno == EPERM ? Failure.notPermitted : .notAnImage }
+        close(file)
+
         let (image, scale) = try load(url)
         let side = Int(1280 * scale), overlap = Int(80 * scale)
         var pieces: [[TextLine]] = []
@@ -75,7 +83,8 @@ public enum TextReader {
               let piece = image.cropping(to: place)
         else { throw Failure.outOfMemory }
         let whole = CGRect(x: 0, y: 0, width: columns.count, height: rows.count)
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        // 투명한 배경에 적힌 글자는 검은색일 수도 흰색일 수도 있다. 회색 위에서는 둘 다 보인다.
+        context.setFillColor(CGColor(gray: 0.5, alpha: 1))
         context.fill(whole)
         context.interpolationQuality = .none
         context.draw(piece, in: whole)

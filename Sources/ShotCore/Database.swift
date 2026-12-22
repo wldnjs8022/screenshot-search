@@ -73,8 +73,6 @@ final class Database {
         }
     }
 
-    var lastRowID: Int64 { sqlite3_last_insert_rowid(handle) }
-
     fileprivate func failure() -> DatabaseError {
         DatabaseError(code: sqlite3_extended_errcode(handle), message: String(cString: sqlite3_errmsg(handle)))
     }
@@ -84,10 +82,6 @@ enum Value {
     case integer(Int64)
     case real(Double)
     case text(String)
-    case null
-
-    init(_ value: Int?) { self = value.map { .integer(Int64($0)) } ?? .null }
-    init(_ value: String?) { self = value.map { .text($0) } ?? .null }
 }
 
 final class Statement {
@@ -109,7 +103,6 @@ final class Statement {
             case .integer(let number): sqlite3_bind_int64(pointer, position, number)
             case .real(let number): sqlite3_bind_double(pointer, position, number)
             case .text(let text): sqlite3_bind_text(pointer, position, text, -1, Self.copied)
-            case .null: sqlite3_bind_null(pointer, position)
             }
             guard status == SQLITE_OK else { throw owner.failure() }
         }
@@ -134,6 +127,5 @@ final class Statement {
 
     func integer(_ column: Int32) -> Int64 { sqlite3_column_int64(pointer, column) }
     func real(_ column: Int32) -> Double { sqlite3_column_double(pointer, column) }
-    func isNull(_ column: Int32) -> Bool { sqlite3_column_type(pointer, column) == SQLITE_NULL }
     func text(_ column: Int32) -> String? { sqlite3_column_text(pointer, column).map { String(cString: $0) } }
 }

@@ -5,7 +5,8 @@ import ImageIO
 /// 폴더 안의 스크린샷 파일을 훑는다. 하위 폴더, 숨김 파일, 심볼릭 링크는 보지 않는다.
 public struct FolderScanner {
     private static let extensions: Set = ["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "webp", "gif", "bmp"]
-    private static let names = ["스크린샷", "Screenshot", "Screen Shot", "CleanShot"]
+    /// macOS, 휴대폰, CleanShot X, Shottr가 붙이는 이름.
+    private static let names = ["스크린샷", "Screenshot", "Screen Shot", "CleanShot", "SCR-20", "SCR_20"]
 
     /// 파일을 열어 봐야 아는 것은 한 번만 확인한다.
     private var opened: [Int64: (modified: Double, isScreenshot: Bool)] = [:]
@@ -14,20 +15,27 @@ public struct FolderScanner {
 
     /// 폴더를 열 수 없으면 오류를 낸다. 빈 폴더로 착각하면 색인이 모두 지워진다.
     public mutating func scan(_ folder: Folder) throws -> [FileStamp] {
-        var stamps: [FileStamp] = []
-        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
-            guard !name.hasPrefix("."), Self.extensions.contains((name as NSString).pathExtension.lowercased()) else { continue }
-            let path = (folder.path as NSString).appendingPathComponent(name)
+        let images = try Self.images(in: folder.path)
+        return folder.includesEveryImage ? images : images.filter { isScreenshot($0, at: (folder.path as NSString).appendingPathComponent($0.path)) }
+    }
+
+    /// 폴더를 고를 때 보여줄 숫자.
+    public mutating func count(in path: String) throws -> (screenshots: Int, images: Int) {
+        let images = try Self.images(in: path)
+        return (images.count { isScreenshot($0, at: (path as NSString).appendingPathComponent($0.path)) }, images.count)
+    }
+
+    private static func images(in folder: String) throws -> [FileStamp] {
+        try FileManager.default.contentsOfDirectory(atPath: folder).compactMap { name in
+            guard !name.hasPrefix("."), extensions.contains((name as NSString).pathExtension.lowercased()) else { return nil }
             var info = stat()
-            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else { continue }
+            guard lstat((folder as NSString).appendingPathComponent(name), &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else { return nil }
             let modified = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
             let created = Double(info.st_birthtimespec.tv_sec) + Double(info.st_birthtimespec.tv_nsec) / 1e9
-            let stamp = FileStamp(path: name, file: Int64(bitPattern: UInt64(info.st_ino)), size: Int64(info.st_size), modified: modified,
-                                  taken: created > 0 ? min(created, modified) : modified,
-                                  isOnlyInCloud: info.st_flags & UInt32(SF_DATALESS) != 0)
-            if folder.includesEveryImage || isScreenshot(stamp, at: path) { stamps.append(stamp) }
+            return FileStamp(path: name, file: Int64(bitPattern: UInt64(info.st_ino)), size: Int64(info.st_size), modified: modified,
+                             taken: created > 0 ? min(created, modified) : modified,
+                             isOnlyInCloud: info.st_flags & UInt32(SF_DATALESS) != 0)
         }
-        return stamps
     }
 
     private mutating func isScreenshot(_ stamp: FileStamp, at path: String) -> Bool {
@@ -53,16 +61,34 @@ public struct FolderScanner {
 }
 
 /// 폴더가 바뀌면 알려준다. 무엇이 바뀌었는지는 믿지 않고, 폴더를 다시 훑는 신호로만 쓴다.
+/// 하위 폴더에서 일어난 일은 전하지 않는다. 데스크탑 아래에서 빌드라도 돌면 쉬지 않고 훑게 된다.
 final class FolderWatcher: @unchecked Sendable {
-    private final class Action { let run: @Sendable () -> Void; init(_ run: @escaping @Sendable () -> Void) { self.run = run } }
+    private final class Action {
+        private let folder: String?
+        let run: @Sendable () -> Void
+
+        init(_ path: String, _ run: @escaping @Sendable () -> Void) {
+            folder = realpath(path, nil).map { resolved in defer { free(resolved) }; return String(cString: resolved).lowercased() }
+            self.run = run
+        }
+
+        func concerns(_ path: String, _ flags: FSEventStreamEventFlags) -> Bool {
+            let unsure = kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged
+            guard let folder, flags & UInt32(unsure) == 0 else { return true }
+            return (path.hasSuffix("/") ? String(path.dropLast()) : path).lowercased() == folder
+        }
+    }
     private var stream: FSEventStreamRef?
 
     init?(path: String, changed: @escaping @Sendable () -> Void) {
-        var context = FSEventStreamContext(version: 0, info: Unmanaged.passRetained(Action(changed)).toOpaque(), retain: nil,
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passRetained(Action(path, changed)).toOpaque(), retain: nil,
                                            release: { $0.map { Unmanaged<Action>.fromOpaque($0).release() } }, copyDescription: nil)
         let flags = kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagWatchRoot
-        stream = FSEventStreamCreate(nil, { _, info, _, _, _, _ in
-            if let info { Unmanaged<Action>.fromOpaque(info).takeUnretainedValue().run() }
+        stream = FSEventStreamCreate(nil, { _, info, count, paths, flags, _ in
+            guard let info else { return }
+            let action = Unmanaged<Action>.fromOpaque(info).takeUnretainedValue()
+            let names = paths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
+            if (0..<count).contains(where: { action.concerns(String(cString: names[$0]), flags[$0]) }) { action.run() }
         }, &context, [path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3, UInt32(flags))
         guard let stream else { return nil }
         FSEventStreamSetDispatchQueue(stream, DispatchQueue.global(qos: .utility))

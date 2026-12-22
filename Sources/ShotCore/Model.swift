@@ -82,15 +82,17 @@ public struct Highlight: Sendable, Equatable {
 
 public struct SearchResult: Sendable, Identifiable {
     public let shot: Shot
-    public let kind: MatchKind
     public let highlights: [Highlight]
     public var id: Int64 { shot.id }
 }
 
 public struct SearchResults: Sendable {
     public var results: [SearchResult] = []
-    /// 결과를 찾은 검색어가 친 것과 다르면 여기에 담긴다.
+    public var kind = MatchKind.asTyped
+    /// 자판을 바꾸거나 오타를 고쳐서 찾았으면, 그 검색어.
     public var reading: String?
+    /// 어느 스크린샷에도 없는 단어. 오타까지 고쳐 봤을 때만 채운다.
+    public var missing: [String] = []
     public init() {}
 }
 

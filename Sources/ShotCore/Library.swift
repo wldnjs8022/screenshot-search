@@ -6,8 +6,13 @@ import Foundation
 /// 지운 내용은 파일 안에서도 덮어쓴다.
 public actor Library {
     private let database: Database
-    /// 읽는 방법이 바뀌면 올린다. 숫자가 낮은 이미지는 다시 읽는다.
+    private var needsCleaning = false
+    /// 표의 모양이나 글자를 다듬는 규칙(`SearchText`, `Hangul.keys`)이 바뀌면 올린다. 이미지를 다시 읽지 않고 색인만 새로 만든다.
+    private static let version: Int64 = 1
+    /// 읽는 방법이 바뀌면 올린다. 낮은 숫자로 읽어 둔 이미지는 다음에 열 때 다시 읽는다.
     public static let recipe = 1
+    /// 긴 글을 붙여 넣으면 앞부분만 본다.
+    private static let longestQuery = 200
     /// 이만큼 실패하면 포기한다.
     public static let maximumAttempts = 3
 
@@ -29,15 +34,20 @@ public actor Library {
             PRAGMA cache_size = -32000;
             """)
         try Self.createTables(in: database)
+        // 지우는 도중에 앱이 꺼졌을 수 있다.
+        needsCleaning = try Self.clean(database)
     }
 
     private static func prepareFile(at url: URL) throws {
         let files = FileManager.default
         var folder = url.deletingLastPathComponent()
-        try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? folder.setResourceValues(values)
+        // 직접 만든 폴더만 백업에서 뺀다. 원래 있던 폴더를 빼면 그 안의 남의 파일까지 백업되지 않는다.
+        if !files.fileExists(atPath: folder.path(percentEncoded: false)) {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? folder.setResourceValues(values)
+        }
         let path = url.path(percentEncoded: false)
         if !files.fileExists(atPath: path) {
             // SQLite는 -wal, -shm 파일을 본 파일과 같은 권한으로 만든다.
@@ -46,6 +56,8 @@ public actor Library {
     }
 
     private static func createTables(in database: Database) throws {
+        let found = try database.rows("PRAGMA user_version") { $0.integer(0) }.first ?? 0
+        guard found <= version else { throw DatabaseError(code: 0, message: "더 새로운 앱이 만든 색인입니다.") }
         try database.execute("""
             BEGIN;
             CREATE TABLE IF NOT EXISTS folder(
@@ -65,24 +77,33 @@ public actor Library {
               attempts INTEGER NOT NULL DEFAULT 0,
               width INTEGER NOT NULL DEFAULT 0,
               height INTEGER NOT NULL DEFAULT 0,
-              text TEXT,
-              boxes TEXT,
-              system TEXT,
               recipe INTEGER NOT NULL DEFAULT 0,
               UNIQUE(folder, path)
             );
             CREATE INDEX IF NOT EXISTS shot_by_time ON shot(taken DESC);
             CREATE INDEX IF NOT EXISTS shot_by_state ON shot(state, taken DESC);
-            CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(
-              keys, content='', contentless_delete=1, tokenize='trigram case_sensitive 1'
+            CREATE TABLE IF NOT EXISTS reading(
+              shot INTEGER PRIMARY KEY REFERENCES shot(id) ON DELETE CASCADE,
+              text TEXT NOT NULL,
+              boxes TEXT NOT NULL
             );
+            CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(keys, tokenize='trigram case_sensitive 1');
             INSERT INTO words(words, rank) VALUES('secure-delete', 1);
-            CREATE TRIGGER IF NOT EXISTS shot_gone AFTER DELETE ON shot BEGIN
-              DELETE FROM words WHERE rowid = old.id;
+            CREATE TRIGGER IF NOT EXISTS reading_gone AFTER DELETE ON reading BEGIN
+              DELETE FROM words WHERE rowid = old.shot;
             END;
-            PRAGMA user_version = 1;
             COMMIT;
             """)
+        if found < version {
+            try database.transaction {
+                try database.run("DELETE FROM words")
+                for (shot, text) in try database.rows("SELECT shot, text FROM reading", [], { ($0.integer(0), $0.text(1) ?? "") }) {
+                    try database.run("INSERT INTO words(rowid, keys) VALUES(?1, ?2)", .integer(shot), .text(indexed(text)))
+                }
+                try database.execute("PRAGMA user_version = \(version)")
+            }
+        }
+        try database.run("UPDATE shot SET state = 0, attempts = 0 WHERE state = 1 AND recipe < ?1", .integer(Int64(recipe)))
     }
 
     // MARK: 폴더
@@ -114,6 +135,7 @@ public actor Library {
     /// 바뀐 것이 있으면 true.
     @discardableResult
     public func reconcile(folder: Int64, with files: [FileStamp]) throws -> Bool {
+        if needsCleaning { try clean() }
         struct Known { var id: Int64; var stamp: FileStamp; var state: State }
         let known = try database.rows("SELECT id, path, file, size, modified, taken, state FROM shot WHERE folder = ?1", [.integer(folder)]) {
             Known(id: $0.integer(0),
@@ -150,9 +172,9 @@ public actor Library {
             for (id, _) in renamed { try database.run("UPDATE shot SET path = ?2 WHERE id = ?1", .integer(id), .text("\u{0}\(id)")) }
             for (id, path) in renamed { try database.run("UPDATE shot SET path = ?2 WHERE id = ?1", .integer(id), .text(path)) }
             for (item, file) in changed {
-                try database.run("DELETE FROM words WHERE rowid = ?1", .integer(item.id))
+                try database.run("DELETE FROM reading WHERE shot = ?1", .integer(item.id))
                 try database.run("""
-                    UPDATE shot SET file = ?2, size = ?3, modified = ?4, taken = ?5, state = ?6, attempts = 0, text = NULL, boxes = NULL WHERE id = ?1
+                    UPDATE shot SET file = ?2, size = ?3, modified = ?4, taken = ?5, state = ?6, attempts = 0 WHERE id = ?1
                     """, .integer(item.id), .integer(file.file), .integer(file.size), .real(file.modified), .real(file.taken),
                     .integer((file.isOnlyInCloud ? State.onlyInCloud : .waiting).rawValue))
             }
@@ -171,18 +193,20 @@ public actor Library {
 
     public struct Job: Sendable, Equatable {
         public let id: Int64
+        public let folder: Int64
         public let url: URL
         public let modified: Double
     }
 
     /// 다음에 읽을 이미지. 최근 것부터 준다. 읽다가 앱이 죽어도 세 번이면 멈추도록, 주기 전에 횟수를 먼저 올린다.
-    public func nextJob() throws -> Job? {
+    public func nextJob(skipping folders: Set<Int64> = []) throws -> Job? {
         try database.transaction {
             let job = try database.rows("""
-                SELECT shot.id, folder.path, shot.path, shot.modified FROM shot JOIN folder ON folder.id = shot.folder
-                WHERE shot.state = 0 ORDER BY shot.taken DESC LIMIT 1
+                SELECT shot.id, folder.path, shot.path, shot.modified, folder.id FROM shot JOIN folder ON folder.id = shot.folder
+                WHERE shot.state = 0 AND folder.id NOT IN (\(folders.map(String.init).sorted().joined(separator: ","))) ORDER BY shot.taken DESC LIMIT 1
                 """) { row in
-                Job(id: row.integer(0), url: URL(filePath: row.text(1) ?? "", directoryHint: .isDirectory).appending(path: row.text(2) ?? ""), modified: row.real(3))
+                Job(id: row.integer(0), folder: row.integer(4),
+                    url: URL(filePath: row.text(1) ?? "", directoryHint: .isDirectory).appending(path: row.text(2) ?? ""), modified: row.real(3))
             }.first
             if let job { try database.run("UPDATE shot SET attempts = attempts + 1, state = CASE WHEN attempts + 1 >= ?2 THEN 2 ELSE 0 END WHERE id = ?1", .integer(job.id), .integer(Int64(Self.maximumAttempts))) }
             return job
@@ -195,13 +219,12 @@ public actor Library {
         let boxes = String(decoding: try JSONEncoder().encode(lines.map { [$0.box.x, $0.box.y, $0.box.width, $0.box.height].map { $0.rounded() } }), as: UTF8.self)
         try database.transaction {
             let updated = try database.run("""
-                UPDATE shot SET state = 1, attempts = 0, width = ?2, height = ?3, text = ?4, boxes = ?5, system = ?6, recipe = ?7
-                WHERE id = ?1 AND modified = ?8
-                """, .integer(job.id), .integer(Int64(reading.width)), .integer(Int64(reading.height)), .text(text), .text(boxes),
-                .text(Self.systemVersion), .integer(Int64(Self.recipe)), .real(job.modified))
+                UPDATE shot SET state = 1, attempts = 0, width = ?2, height = ?3, recipe = ?4 WHERE id = ?1 AND modified = ?5
+                """, .integer(job.id), .integer(Int64(reading.width)), .integer(Int64(reading.height)), .integer(Int64(Self.recipe)), .real(job.modified))
             // 읽는 동안 파일이 지워졌거나 바뀌었으면 버린다.
             guard updated > 0 else { return }
-            try database.run("DELETE FROM words WHERE rowid = ?1", .integer(job.id))
+            try database.run("DELETE FROM reading WHERE shot = ?1", .integer(job.id))
+            try database.run("INSERT INTO reading(shot, text, boxes) VALUES(?1, ?2, ?3)", .integer(job.id), .text(text), .text(boxes))
             try database.run("INSERT INTO words(rowid, keys) VALUES(?1, ?2)", .integer(job.id), .text(Self.indexed(text)))
         }
     }
@@ -211,19 +234,14 @@ public actor Library {
         try database.run("UPDATE shot SET state = 2 WHERE id = ?1 AND modified = ?2", .integer(job.id), .real(job.modified))
     }
 
-    /// 색인에 넣는 모양. 끝의 빈칸 두 개는 마지막 글쇠 한두 개도 세 글자로 찾을 수 있게 한다.
-    static func indexed(_ text: String) -> String {
-        String(scalars: SearchText(text, spaces: .droppedNextToHangul).keys().scalars) + "  "
+    /// 이미지 탓이 아닌 까닭으로 못 읽었다. 세어 둔 횟수를 되돌리고 나중에 다시 한다.
+    public func putBack(_ job: Job) throws {
+        try database.run("UPDATE shot SET state = 0, attempts = max(attempts - 1, 0) WHERE id = ?1 AND modified = ?2", .integer(job.id), .real(job.modified))
     }
 
-    public static let systemVersion: String = {
-        let version = ProcessInfo.processInfo.operatingSystemVersion
-        return "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
-    }()
-
-    /// 모두 다시 읽게 한다. 새 글자가 준비될 때까지 전에 읽은 글자로 검색된다.
-    public func readAgain() throws {
-        try database.run("UPDATE shot SET state = 0, attempts = 0 WHERE state IN (1, 2)")
+    /// 색인에 넣는 모양. 끝의 빈칸 두 개는 마지막 글쇠 한두 개도 세 글자로 찾을 수 있게 한다.
+    static func indexed(_ text: String) -> String {
+        String(scalars: SearchText(text).keys().scalars) + "  "
     }
 
     public func counts() throws -> LibraryCounts {
@@ -240,46 +258,52 @@ public actor Library {
         return counts
     }
 
-    /// 읽은 글자를 모두 지운다. 폴더 설정은 남긴다.
-    public func deleteAllText() throws {
-        try database.transaction { try database.run("DELETE FROM shot") }
+    /// 읽은 글자와 폴더 설정을 모두 지운다. 폴더를 남기면 곧바로 다시 읽게 되어 지운 뜻이 없다.
+    public func deleteEverything() throws {
+        try database.run("DELETE FROM folder")
         try clean()
         try database.execute("VACUUM")
         try clean()
+        // 지웠다고 말해 놓고 파일에 남아 있으면 안 된다.
+        if needsCleaning { throw DatabaseError(code: 5, message: "다른 프로그램이 색인을 쓰고 있어서 글자가 아직 파일에 남아 있습니다. 그 프로그램을 끄고 다시 지워 주세요.") }
     }
 
     /// 지운 내용이 WAL 파일에 남지 않게 본 파일로 옮기고 비운다.
-    private func clean() throws {
-        try database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    /// 다른 프로세스가 읽는 중이면 못 비운다. 그때는 다음에 이미지를 맞출 때 다시 한다.
+    private func clean() throws { needsCleaning = try Self.clean(database) }
+
+    private static func clean(_ database: Database) throws -> Bool {
+        try database.rows("PRAGMA wal_checkpoint(TRUNCATE)") { $0.integer(0) != 0 }.first ?? false
     }
 
     // MARK: 검색
 
-    /// 빈 검색어면 최근 스크린샷을 준다.
-    public func search(_ text: String, order: SortOrder = .relevance, correctingTypos: Bool = true, limit: Int = 50) throws -> SearchResults {
+    /// 검색어가 비었거나 글쇠 하나뿐이면 최근 스크린샷을 준다.
+    public func search(_ text: String, correctingTypos: Bool = true, limit: Int = 50) throws -> SearchResults {
+        let text = String(text.prefix(Self.longestQuery))
         var output = SearchResults()
-        if Query(text).isEmpty {
+        if Query(text).isTooShort {
             let ids = try database.rows("SELECT id FROM shot WHERE state != 3 ORDER BY taken DESC LIMIT ?1", [.integer(Int64(limit))]) { $0.integer(0) }
-            output.results = try ids.compactMap { id in try shot(id).map { SearchResult(shot: $0, kind: .asTyped, highlights: []) } }
+            output.results = try ids.compactMap { try shot($0).map { SearchResult(shot: $0, highlights: []) } }
             return output
         }
         var finder = Finder(database: database)
         finder.limit = limit
-        finder.order = order
         finder.correctsTypos = correctingTypos
         let found = try finder.find(text)
-        output.results = try found.hits.compactMap { hit in
-            guard let shot = try shot(hit.id) else { return nil }
-            return SearchResult(shot: shot, kind: hit.kind, highlights: Highlighter.highlights(of: found.words, in: shot.lines))
+        output.results = try found.ids.compactMap { id in
+            try shot(id).map { SearchResult(shot: $0, highlights: Highlighter.highlights(of: found.words, in: $0.lines)) }
         }
-        if let first = found.hits.first, first.kind == .otherLayout || first.kind == .corrected { output.reading = found.reading }
+        output.kind = found.kind
+        output.missing = found.missing
+        if found.kind == .otherLayout || found.kind == .corrected { output.reading = found.reading }
         return output
     }
 
     private func shot(_ id: Int64) throws -> Shot? {
         try database.rows("""
-            SELECT shot.id, folder.path, shot.path, shot.taken, shot.width, shot.height, shot.text, shot.boxes
-            FROM shot JOIN folder ON folder.id = shot.folder WHERE shot.id = ?1
+            SELECT shot.id, folder.path, shot.path, shot.taken, shot.width, shot.height, reading.text, reading.boxes
+            FROM shot JOIN folder ON folder.id = shot.folder LEFT JOIN reading ON reading.shot = shot.id WHERE shot.id = ?1
             """, [.integer(id)]) { row in
             let texts = (row.text(6) ?? "").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
             let boxes = (try? JSONDecoder().decode([[Double]].self, from: Data((row.text(7) ?? "[]").utf8))) ?? []

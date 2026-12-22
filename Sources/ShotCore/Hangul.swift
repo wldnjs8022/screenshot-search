@@ -137,29 +137,39 @@ enum Hangul {
         return result
     }()
 
-    /// 영문 자판으로 친 한글을 되돌린다: dhkdlvkdl → 와이파이.
-    /// 온전한 글자로만 모이지 않으면 원래 영어를 친 것으로 보고 nil을 준다.
-    static func readAsHangul(_ text: String) -> String? {
-        var keys: [Scalar] = []
-        for scalar in text.unicodeScalars {
-            if scalar == " " { keys.append(scalar); continue }
-            let lower = scalar.properties.lowercaseMapping.unicodeScalars.first!
-            guard let key = hangulForLatin[scalar] ?? hangulForLatin[lower] else { return nil }
-            keys.append(key)
+    /// 한/영 자판을 잘못 두고 친 것으로 보고 되돌린 것. 그럴듯한 것부터 준다.
+    ///
+    ///     dhkdlvkdl → 와이파이      zoom ghldml → zoom 회의      ㅣㅑㅊ둔ㄷ → license
+    static func otherReadings(of text: String) -> [String] {
+        let words = text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isWhitespace)
+        let hangul = words.map(asHangul), latin = words.map(asLatin)
+        var readings: [String] = []
+        // 모두 바꾼 것과, 짧은 단어는 영어로 둔 것. "db dusruf"는 "유 연결"보다 "db 연결"일 때가 많다.
+        readings.append(zip(words, hangul).map { $1 ?? String($0) }.joined(separator: " "))
+        readings.append(zip(words, hangul).map { word, hangul in word.unicodeScalars.count < 4 ? String(word) : hangul ?? String(word) }.joined(separator: " "))
+        if latin.contains(where: { $0.hasLooseLetters }) {
+            // "햣 ㅔㅕ노"의 햣처럼 우연히 온전한 글자가 된 단어까지 바꾼 것과, 낱자가 있는 단어만 바꾼 것.
+            readings.append(latin.map(\.text).joined(separator: " "))
+            readings.append(zip(words, latin).map { $1.hasLooseLetters ? $1.text : String($0) }.joined(separator: " "))
         }
-        let composed = compose(keys)
-        guard composed.contains(where: isSyllable), !composed.contains(where: isLetter) else { return nil }
-        return String(scalars: composed)
+        var seen: Set = [words.joined(separator: " ")]
+        return readings.filter { seen.insert($0).inserted }
     }
 
-    /// 한글 자판으로 친 영어를 되돌린다: ㅣㅑㅊ둔ㄷ → license.
-    /// 낱자가 섞여 있을 때만 한다. 온전한 글자뿐이면 한글을 친 것이다.
-    static func readAsLatin(_ text: String) -> String? {
-        let scalars = Array(text.precomposedStringWithCanonicalMapping.unicodeScalars)
-        guard scalars.contains(where: isLetter) else { return nil }
-        let latin = keys(of: scalars).map { latinForHangul[$0] ?? $0 }
-        guard !latin.contains(where: isHangul) else { return nil }
-        return String(scalars: latin).lowercased()
+    /// 온전한 글자로 모이지 않으면 원래 영어를 친 것으로 보고 nil을 준다. 마지막 글자는 치는 중일 수 있다(dyrmav → 요금ㅍ).
+    private static func asHangul(_ word: Substring) -> String? {
+        // 한글을 칠 때 Shift를 누르는 글쇠는 일곱 개뿐이다. "DB"처럼 다른 대문자가 있으면 영어다. 긴 것은 Caps Lock일 수 있다.
+        if word.unicodeScalars.count < 4, word.unicodeScalars.contains(where: { $0.properties.isUppercase && hangulForLatin[$0] == nil }) { return nil }
+        let keys = word.unicodeScalars.map { hangulForLatin[$0] ?? hangulForLatin[$0.properties.lowercaseMapping.unicodeScalars.first!] ?? $0 }
+        let composed = compose(keys)
+        guard composed.contains(where: isSyllable), !composed.dropLast().contains(where: isLetter), !isVowel(composed.last!) else { return nil }
+        let result = String(scalars: composed)
+        return result == word ? nil : result
+    }
+
+    private static func asLatin(_ word: Substring) -> (text: String, hasLooseLetters: Bool) {
+        let scalars = Array(word.unicodeScalars)
+        return (String(scalars: keys(of: scalars).map { latinForHangul[$0] ?? $0 }).lowercased(), scalars.contains(where: isLetter))
     }
 }
 

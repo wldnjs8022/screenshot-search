@@ -1,104 +1,99 @@
 import Foundation
 
-/// 검색어가 이미지와 어떻게 맞았는지. 숫자가 작을수록 먼저 보여준다.
-public enum MatchKind: Int, Sendable, Codable {
+/// 검색어가 이미지와 어떻게 맞았는지.
+public enum MatchKind: Sendable {
     /// 친 그대로 모든 단어가 있다.
-    case asTyped = 1
+    case asTyped
     /// 한/영 자판을 바꿔 읽으니 모든 단어가 있다.
-    case otherLayout = 2
-    /// 비슷한 단어로 고치니 있다.
-    case corrected = 3
+    case otherLayout
+    /// 비슷한 말로 고치니 있다.
+    case corrected
     /// 단어 가운데 일부만 있다.
-    case someWords = 4
+    case someWords
 }
-
-public enum SortOrder: Sendable { case relevance, newest }
 
 /// 검색 결과의 순서만 담는다. 이미지 정보는 `Library`가 채운다.
 struct Findings {
-    var hits: [(id: Int64, kind: MatchKind)] = []
+    var ids: [Int64] = []
+    var kind = MatchKind.asTyped
     /// 결과를 찾은 검색어. 자판을 바꿨거나 오타를 고쳤으면 친 것과 다르다.
     var reading = ""
     /// 표시할 단어(글쇠 단위).
     var words: [[Unicode.Scalar]] = []
+    /// 친 단어 가운데 어느 이미지에도 없는 것.
+    var missing: [String] = []
 }
 
 /// 검색 순서와 순위를 정한다.
 ///
 /// 앞 단계에서 찾으면 뒤 단계는 하지 않는다. 친 그대로 → 자판 바꾸기 → 오타 고치기 → 일부 단어.
+/// 한 단계 안에서는 더 그대로 맞은 것이 먼저다. 같으면 그 말이 많이 나온 것과 최근에 찍은 것이 앞에 온다.
 struct Finder {
     typealias Scalar = Unicode.Scalar
 
     let database: Database
     var limit = 50
-    var order = SortOrder.relevance
     /// 오타 고치기는 느린 편이라, 치는 중에는 끄고 잠깐 멈췄을 때 켠다.
     var correctsTypos = true
 
-    /// 원문과 다시 맞춰 볼 후보 수.
-    private let checked = 200
+    /// 앞에서부터 이만큼까지만 원문과 맞춰 본다. "id"처럼 아무 데나 걸리는 짧은 검색어에서 오래 걸리지 않게 한다.
+    private let checked = 2_000
     /// 오타를 고칠 때 비교할 이미지 수.
     private let candidates = 200
+    /// 없는 단어가 이보다 많으면 고치지 않는다. 긴 글을 붙여 넣었을 때다.
+    private let correctable = 3
 
     func find(_ text: String) throws -> Findings {
         let typed = text.precomposedStringWithCanonicalMapping
-        var readings: [(text: String, kind: MatchKind)] = [(typed, .asTyped)]
-        if let hangul = Hangul.readAsHangul(typed) { readings.append((hangul, .otherLayout)) }
-        if let latin = Hangul.readAsLatin(typed) { readings.append((latin, .otherLayout)) }
+        var readings: [(query: Query, kind: MatchKind)] = [(Query(typed), .asTyped)]
+        for other in Hangul.otherReadings(of: typed) { readings.append((Query(other), .otherLayout)) }
 
-        for reading in readings {
-            let query = Query(reading.text)
-            let hits = try findAllWords(query)
-            if !hits.isEmpty {
-                return Findings(hits: hits.map { ($0, reading.kind) }, reading: reading.text, words: query.words)
-            }
+        for (query, kind) in readings {
+            let ids = try findAllWords(query)
+            if !ids.isEmpty { return Findings(ids: ids, kind: kind, reading: query.text, words: query.words) }
         }
+        guard correctsTypos else { return Findings() }
+
         var corrections: [[Scalar]: [[Scalar]]] = [:]
-        if correctsTypos {
-            for reading in readings {
-                let query = Query(reading.text)
-                try correct(query, into: &corrections)
-                let found = try findCorrected(query, corrections)
-                if !found.hits.isEmpty { return found }
-            }
+        for (query, _) in readings {
+            try correct(query, into: &corrections)
+            let found = try findCorrected(query, corrections)
+            if !found.ids.isEmpty { return found }
         }
-        for reading in readings {
-            let found = try findSomeWords(Query(reading.text), corrections)
-            if !found.hits.isEmpty { return found }
-        }
-        return Findings(reading: typed)
+        let query = readings[0].query
+        var found = try findSomeWords(query, corrections)
+        found.missing = zip(query.typedWords, query.words).filter { corrections[$0.1]?.isEmpty == true }.map(\.0)
+        return found
     }
 
     // MARK: 1, 2단계 — 모든 단어
 
     private func findAllWords(_ query: Query) throws -> [Int64] {
         guard let expression = query.allWords else { return [] }
-        let ids = try match(expression, limit: checked)
-        guard order == .relevance, ids.count > 1 else { return Array(ids.prefix(limit)) }
-        // 색인은 빈칸을 없애고 자모로 비교하므로, 다른 단어 사이에 걸쳐 맞은 것도 나온다. 원문에 진짜 있는 것을 앞에 둔다.
-        var groups: [[Int64]] = [[], [], []]
-        for id in ids {
+        // 색인은 빈칸을 없애고 글쇠로 비교하므로 단어 사이에 걸쳐 맞은 것도 나온다. 원문과 맞춰 보고 나눈다.
+        var groups = [[Int64]](repeating: [], count: Query.Closeness.allCases.count)
+        for id in try ranked(matching: expression).prefix(checked) {
+            try Task.checkCancellation()
             guard let text = try readableText(id) else { continue }
             groups[query.closeness(in: text).rawValue].append(id)
+            if groups[0].count == limit { break }
         }
         return Array(groups.joined().prefix(limit))
     }
 
     // MARK: 3단계 — 오타
 
-    /// 어디에도 없는 단어마다 색인에 있는 가장 비슷한 말을 찾는다.
+    /// 어디에도 없는 단어마다 색인에 있는 가장 비슷한 말을 찾는다. 없으면 빈 배열을 넣는다.
     private func correct(_ query: Query, into corrections: inout [[Scalar]: [[Scalar]]]) throws {
-        for word in query.words where word.count >= 3 && corrections[word] == nil {
-            guard try match(Self.quoted(word), limit: 1).isEmpty else { continue }
-            corrections[word] = try similarWords(to: word)
-        }
+        let missing = try query.words.filter { try $0.count >= 3 && corrections[$0] == nil && !exists($0) }
+        for word in missing { corrections[word] = missing.count > correctable ? [] : try similarWords(to: word) }
     }
 
     /// 없는 단어를 비슷한 말로 바꿔, 모든 단어가 있는 이미지를 찾는다.
     private func findCorrected(_ query: Query, _ corrections: [[Scalar]: [[Scalar]]]) throws -> Findings {
         var expressions: [String] = [], words: [[Scalar]] = [], reading: [String] = []
         var changed = false
-        for word in query.words {
+        for (typed, word) in zip(query.typedWords, query.words) {
             if let similar = corrections[word] {
                 guard let best = similar.first else { return Findings() }
                 changed = true
@@ -109,62 +104,86 @@ struct Finder {
                 let expression = Self.expression(for: word)
                 if !expression.isEmpty { expressions.append(expression) }
                 words.append(word)
-                reading.append(String(scalars: Hangul.compose(word)))
+                reading.append(typed)
             }
         }
         guard changed else { return Findings() }
-        let hits = try match(Self.and(expressions), limit: limit)
-        return Findings(hits: hits.map { ($0, .corrected) }, reading: reading.joined(separator: " "), words: words)
+        let ids = try ranked(matching: Self.and(expressions)).prefix(limit)
+        return Findings(ids: Array(ids), kind: .corrected, reading: reading.joined(separator: " "), words: words)
     }
 
     private func similarWords(to word: [Scalar]) throws -> [[Scalar]] {
-        let allowed = Typo.allowed(for: word.count)
+        let allowed = Typo.allowed(for: word)
         guard allowed > 0 else { return [] }
         let pieces = Set((0...(word.count - 3)).map { Array(word[$0..<($0 + 3)]) })
         let expression = Self.or(pieces.map(Self.quoted).sorted())
         var best = allowed
         var found: [[Scalar]: Int] = [:]
-        for id in try match(expression, limit: candidates, order: .relevance) {
+        let ids = try database.rows("SELECT rowid FROM words WHERE words MATCH ?1 ORDER BY rank LIMIT ?2", [.text(expression), .integer(Int64(candidates))]) { $0.integer(0) }
+        for id in ids {
+            try Task.checkCancellation()
             guard let text = try readableText(id) else { continue }
-            let keys = SearchText(text, spaces: .droppedNextToHangul).keys().scalars
-            let near = Typo.closest(to: word, in: keys, allowing: best)
-            guard let near else { continue }
+            let prepared = SearchText(text).keys()
+            guard let near = Typo.closest(to: word, in: prepared.scalars, allowing: best) else { continue }
             if near.distance < best { best = near.distance; found = [:] }
-            for piece in near.pieces where piece.count >= 3 { found[piece, default: 0] += 1 }
+            for range in near.ranges {
+                // 글자 중간에서 자르지 않고, 단어가 시작하는 곳에서 찾은 것을 더 믿는다.
+                let whole = prepared.wholeLetters(around: range)
+                if prepared.straddlesWords(whole) { continue }
+                found[Array(prepared.scalars[whole]), default: 0] += prepared.startsWord(at: whole.lowerBound) ? 10 : 1
+            }
         }
-        return found.sorted { ($1.value, String(scalars: $0.key)) < ($0.value, String(scalars: $1.key)) }.prefix(5).map(\.key)
+        return found.filter { $0.key.count >= 3 }.sorted { ($1.value, String(scalars: $0.key)) < ($0.value, String(scalars: $1.key)) }.prefix(5).map(\.key)
     }
 
     // MARK: 4단계 — 일부 단어
 
     /// 고친 단어도 함께 찾는다. "모니커 중고"에서 중고가 없어도 모니터는 보여준다.
+    /// 가장 많은 단어가 맞은 것만 준다. 두 단어가 맞은 것이 있으면 한 단어만 맞은 것은 보여주지 않는다.
     private func findSomeWords(_ query: Query, _ corrections: [[Scalar]: [[Scalar]]]) throws -> Findings {
         guard query.words.count > 1 else { return Findings() }
-        let words = query.words.filter { $0.count >= 3 }.flatMap { corrections[$0] ?? [$0] }
-        guard !words.isEmpty else { return Findings() }
-        let hits = try match(Self.or(words.map(Self.quoted)), limit: limit)
-        return Findings(hits: hits.map { ($0, .someWords) }, words: words)
+        let choices = query.words.filter { $0.count >= 3 }.map { corrections[$0] ?? [$0] }.filter { !$0.isEmpty }
+        guard !choices.isEmpty else { return Findings() }
+        let words = choices.flatMap(\.self)
+        var best = 0
+        var ids: [Int64] = []
+        for id in try ranked(matching: Self.or(words.map(Self.quoted))).prefix(checked) {
+            try Task.checkCancellation()
+            let keys = SearchText(try readableText(id) ?? "").keys()
+            // "제주"가 "통제 중부"에 걸친 것처럼 글자 중간에서만 맞은 것은 세지 않는다.
+            let count = choices.count { choice in choice.contains { keys.containsWholeLetters(of: $0) } }
+            guard count > 0, count >= best else { continue }
+            if count > best { best = count; ids = [] }
+            ids.append(id)
+        }
+        return Findings(ids: Array(ids.prefix(limit)), kind: .someWords, words: words)
     }
 
     // MARK: 색인
 
-    private func match(_ expression: String, limit: Int, order: SortOrder? = nil) throws -> [Int64] {
-        let sql = switch order ?? self.order {
-        case .relevance: "SELECT rowid FROM words WHERE words MATCH ?1 ORDER BY rank LIMIT ?2"
-        case .newest: "SELECT shot.id FROM words JOIN shot ON shot.id = words.rowid WHERE words MATCH ?1 ORDER BY shot.taken DESC LIMIT ?2"
-        }
-        return try database.rows(sql, [.text(expression), .integer(Int64(limit))]) { $0.integer(0) }
+    /// 표현식에 맞는 이미지. 그 말이 많이 나온 순서와 최근 순서를 반씩 섞는다.
+    ///
+    /// 최근 순서만 쓰면 흔한 단어에서 정작 그 이야기를 하는 화면이 묻히고, 많이 나온 순서만 쓰면 방금 찍은 것이 묻힌다.
+    private func ranked(matching expression: String) throws -> [Int64] {
+        let found = try database.rows("SELECT shot.id, words.rank FROM words JOIN shot ON shot.id = words.rowid WHERE words MATCH ?1 ORDER BY shot.taken DESC",
+                                      [.text(expression)]) { (id: $0.integer(0), rank: $0.real(1)) }
+        func share(_ place: Int) -> Double { 1 / Double(20 + place) }
+        var score = found.indices.map(share)
+        for (place, index) in found.indices.sorted(by: { (found[$0].rank, $0) < (found[$1].rank, $1) }).enumerated() { score[index] += share(place) }
+        return found.indices.sorted { (score[$1], $0) < (score[$0], $1) }.map { found[$0].id }
+    }
+
+    private func exists(_ word: [Scalar]) throws -> Bool {
+        try !database.rows("SELECT 1 FROM words WHERE words MATCH ?1 LIMIT 1", [.text(Self.quoted(word))]) { $0.integer(0) }.isEmpty
     }
 
     private func readableText(_ id: Int64) throws -> String? {
-        try database.rows("SELECT text FROM shot WHERE id = ?1", [.integer(id)]) { $0.text(0) }.first ?? nil
+        try database.rows("SELECT text FROM reading WHERE shot = ?1", [.integer(id)]) { $0.text(0) }.first ?? nil
     }
 
     // MARK: FTS5 표현식
 
-    static func quoted(_ keys: [Scalar]) -> String {
-        "\"" + String(scalars: keys).replacing("\"", with: "\"\"") + "\""
-    }
+    static func quoted(_ keys: [Scalar]) -> String { "\"" + String(scalars: keys) + "\"" }
     static func or(_ parts: [String]) -> String { parts.count == 1 ? parts[0] : parts.map { "(\($0))" }.joined(separator: " OR ") }
     static func and(_ parts: [String]) -> String { parts.count == 1 ? parts[0] : parts.map { "(\($0))" }.joined(separator: " AND ") }
 
@@ -183,21 +202,27 @@ struct Finder {
 struct Query {
     typealias Scalar = Unicode.Scalar
 
+    let text: String
+    /// 친 단어. `words`와 짝이 맞는다.
+    let typedWords: [String]
     /// 단어마다 누른 글쇠.
     let words: [[Scalar]]
     /// 검색어 전체를 이어 붙인 글쇠. "요금 표"로 "요금표"를 찾을 때 쓴다.
     let joined: [Scalar]
-    private let readableWords: [SearchText]
-    private let readableWhole: SearchText
+    /// 이보다 많은 단어는 보지 않는다. 열두 단어가 모두 있는 화면이면 충분히 좁다.
+    private static let maximumWords = 12
 
     init(_ text: String) {
-        readableWords = text.split(whereSeparator: \.isWhitespace).map { SearchText(String($0), spaces: .kept) }.filter { !$0.scalars.isEmpty }
-        readableWhole = SearchText(text, spaces: .kept)
-        words = readableWords.map { $0.joined().keys().scalars }
-        joined = readableWhole.joined().keys().scalars
+        self.text = text
+        let parts = text.split(whereSeparator: \.isWhitespace).prefix(Self.maximumWords).map { (typed: String($0), keys: SearchText(String($0)).keys().scalars) }
+            .filter { !$0.keys.isEmpty }
+        typedWords = parts.map(\.typed)
+        words = parts.map(\.keys)
+        joined = SearchText(text).keys().scalars
     }
 
-    var isEmpty: Bool { joined.isEmpty }
+    /// 글쇠 하나로는 찾지 않는다. 한글은 첫 글쇠가 늘 낱자라서, 찾으면 목록이 한 번 비었다가 돌아온다.
+    var isTooShort: Bool { words.allSatisfy { $0.count < 2 } }
 
     /// 모든 단어가 있거나, 이어 붙인 전체가 있는 것.
     var allWords: String? {
@@ -212,21 +237,65 @@ struct Query {
         return parts.isEmpty ? nil : Finder.or(parts)
     }
 
-    enum Closeness: Int {
-        /// 띄어쓰기까지 그대로 있다.
-        case exact = 0
-        /// 띄어쓰기를 무시하면 있다.
-        case ignoringSpaces = 1
-        /// 덜 친 글자로만 맞는다.
-        case halfTyped = 2
+    enum Closeness: Int, CaseIterable, Comparable {
+        /// 여러 단어가 친 순서대로 이어져 있다. 띄어쓰기는 달라도 된다.
+        case phrase
+        /// 단어마다 온전히 있다. 떨어져 있어도 된다.
+        case words
+        /// 단어 안쪽에 있거나("위내시경"의 "내시경"), 영어 단어의 앞부분이다.
+        case inside
+        /// 끝 글자를 덜 친 것으로 보면 맞는다("요그"와 "요금").
+        case unfinished
+        /// 두 단어에 걸쳐 있거나("아버지 도착"의 "지도"), 영어 단어의 중간이다("video"의 "id").
+        case loose
+
+        static func < (left: Self, right: Self) -> Bool { left.rawValue < right.rawValue }
     }
 
     func closeness(in text: String) -> Closeness {
-        let readable = SearchText(text, spaces: .kept)
-        if readable.scalars.contains(part: readableWhole.scalars) || readableWords.allSatisfy({ readable.scalars.contains(part: $0.scalars) }) { return .exact }
-        let joinedText = readable.joined().scalars
-        if joinedText.contains(part: readableWhole.joined().scalars) || readableWords.allSatisfy({ joinedText.contains(part: $0.joined().scalars) }) { return .ignoringSpaces }
-        return .halfTyped
+        let keys = SearchText(text).keys()
+        if words.count > 1, Self.place(of: joined, in: keys) < .loose { return .phrase }
+        var worst = Closeness.words
+        for word in words where worst < .loose {
+            // 방금 치기 시작한 단어("요금 ㅍ")는 보지 않는다. 글쇠 하나로 순서가 흔들렸다가 돌아오지 않게 한다.
+            if word.count == 1, Hangul.isHangul(word[0]) { continue }
+            worst = max(worst, Self.place(of: word, in: keys))
+        }
+        return worst
+    }
+
+    /// `word`가 있는 곳 가운데 가장 좋은 자리.
+    private static func place(of word: [Scalar], in text: SearchText) -> Closeness {
+        guard let first = word.first, let last = word.last else { return .loose }
+        var best = Closeness.loose
+        var start = 0
+        // 같은 글자에서 나온 글쇠는 위치가 같고, 원문에서 떨어져 있던 글자는 위치가 건너뛴다.
+        func distance(before index: Int) -> Int32 {
+            index == 0 || index == text.scalars.count ? .max : text.origin[index] - text.origin[index - 1]
+        }
+        while best > .words, let range = text.scalars.firstRange(of: word, from: start) {
+            start = range.lowerBound + 1
+            let (before, after) = (distance(before: range.lowerBound), distance(before: range.upperBound))
+            guard before > 0 else { continue }
+            let opensWord = before > 1 || kind(text.scalars[range.lowerBound - 1]) != kind(first)
+            if kind(last) == .hangul {
+                // 한글은 뒤에 조사가 붙으므로 단어의 끝은 보지 않는다. "요금이"도 "요금"이다.
+                if opensWord { best = min(best, after > 0 ? .words : .unfinished) }
+                else if after > 0, !range.dropFirst().contains(where: { distance(before: $0) > 1 }) { best = min(best, .inside) }
+            } else if opensWord {
+                best = min(best, after > 1 || kind(text.scalars[range.upperBound]) != kind(last) ? .words : .inside)
+            }
+        }
+        return best
+    }
+
+    private enum Kind { case hangul, digit, letter, space }
+    private static func kind(_ scalar: Scalar) -> Kind {
+        switch scalar.value {
+        case 0x20: .space
+        case 0x30...0x39: .digit
+        default: Hangul.isHangul(scalar) ? .hangul : .letter
+        }
     }
 }
 
@@ -234,18 +303,21 @@ struct Query {
 enum Typo {
     typealias Scalar = Unicode.Scalar
 
-    /// 짧은 단어는 고치지 않는다. 글쇠 네 개에서 하나를 바꾸면 전혀 다른 단어가 되기 쉽다.
-    static func allowed(for length: Int) -> Int { length < 5 ? 0 : length < 9 ? 1 : 2 }
+    /// 몇 개까지 틀려도 되는지. 짧은 단어는 하나만 바꿔도 전혀 다른 단어가 되어서 고치지 않는다.
+    /// 숫자가 든 것도 고치지 않는다. 주문번호나 금액을 찾는 사람에게 다른 번호를 보여주면 안 된다.
+    static func allowed(for word: [Scalar]) -> Int {
+        if word.contains(where: { $0.properties.numericType != nil }) { return 0 }
+        return word.count < 5 ? 0 : word.count < 9 ? 1 : 2
+    }
 
     /// `text`에서 `word`와 가장 비슷한 부분들. 바꾸기, 빼기, 넣기, 이웃한 두 글쇠의 순서 바꾸기를 한 번으로 센다.
-    static func closest(to word: [Scalar], in text: [Scalar], allowing limit: Int) -> (distance: Int, pieces: [[Scalar]])? {
+    static func closest(to word: [Scalar], in text: [Scalar], allowing limit: Int) -> (distance: Int, ranges: [Range<Int>])? {
         let length = word.count
         guard length > 0, !text.isEmpty else { return nil }
         let tooFar = limit + 1
 
         // 단어나 글자가 시작하는 곳에서만 맞추기 시작한다. 그러지 않으면 앞 글자의 받침을 끌고 들어온다.
         func canStart(at index: Int) -> Bool {
-            guard index < text.count else { return false }
             let scalar = text[index]
             if Hangul.isConsonant(scalar) { return index + 1 < text.count && Hangul.isVowel(text[index + 1]) }
             if Hangul.isVowel(scalar) { return false }
@@ -257,7 +329,7 @@ enum Typo {
         var previous = older
         var current = older
         var best = tooFar
-        var ends: [Range<Int>] = []
+        var found: [Range<Int>] = []
 
         for column in text.indices {
             let opening = canStart(at: column) ? 0 : tooFar
@@ -279,13 +351,12 @@ enum Typo {
             let cost = current.cost[length], start = current.start[length]
             if cost < best {
                 best = cost
-                ends = start <= column ? [start..<(column + 1)] : []
-            } else if cost == best, best <= limit, ends.count < 8, start <= column {
-                ends.append(start..<(column + 1))
+                found = start <= column ? [start..<(column + 1)] : []
+            } else if cost == best, best <= limit, found.count < 8, start <= column {
+                found.append(start..<(column + 1))
             }
             (older, previous, current) = (previous, current, older)
         }
-        guard best <= limit else { return nil }
-        return (best, Array(Set(ends.map { Array(text[$0]) })))
+        return best <= limit ? (best, found) : nil
     }
 }

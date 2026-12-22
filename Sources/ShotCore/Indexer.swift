@@ -7,6 +7,10 @@ public actor Indexer {
         public var isReading = false
         /// 지금 열 수 없는 폴더. 외장 디스크가 빠졌거나 권한이 없을 때다. 전에 읽은 글자는 그대로 둔다.
         public var unreachable: Set<Int64> = []
+        /// 글자 읽기 프로세스를 켤 수 없어서 멈췄다. 다음에 폴더를 훑을 때 다시 해 본다.
+        public var cannotRead = false
+        /// 요즘 한 장을 읽는 데 걸린 시간. 남은 시간을 어림할 때 쓴다.
+        public var secondsPerImage: Double?
         public init() {}
     }
 
@@ -48,16 +52,19 @@ public actor Indexer {
         work = Task { await self.workUntilDone() }
     }
 
+    /// 고르려는 폴더에 스크린샷과 이미지가 몇 장 있는지.
+    public func count(in path: String) throws -> (screenshots: Int, images: Int) { try scanner.count(in: path) }
+
     public func waitUntilDone() async { while let work { await work.value } }
 
     private func workUntilDone() async {
         while true {
             if needsScan {
                 needsScan = false
+                status.cannotRead = false
                 await scanFolders()
             }
-            let job = try? await library.nextJob()
-            if let job {
+            if !status.cannotRead, let job = try? await library.nextJob(skipping: status.unreachable) {
                 status.isReading = true
                 await read(job)
                 await publish()
@@ -89,12 +96,24 @@ public actor Indexer {
     }
 
     private func read(_ job: Library.Job) async {
+        let start = ContinuousClock.now
+        defer {
+            let seconds = (ContinuousClock.now - start) / .seconds(1)
+            status.secondsPerImage = status.secondsPerImage.map { $0 * 0.9 + seconds * 0.1 } ?? seconds
+        }
         do {
             try await library.save(try await reader.read(job.url), for: job)
         } catch Worker.Failure.unreadable {
             try? await library.giveUp(on: job)
+        } catch Worker.Failure.notPermitted {
+            // 이미지마다 포기로 적으면 권한을 다시 줘도 읽지 않게 된다. 이 폴더만 건너뛴다.
+            status.unreachable.insert(job.folder)
+            try? await library.putBack(job)
         } catch {
-            // 프로세스가 죽었거나 너무 오래 걸렸다. 횟수는 이미 세었으니 다음 차례에 다시 해 본다.
+            // 프로세스가 죽었거나 너무 오래 걸렸다. 이미지 탓이면 횟수를 센 채로 두고 다시 해 본다.
+            guard await !reader.isWorking() else { return }
+            status.cannotRead = true
+            try? await library.putBack(job)
         }
     }
 

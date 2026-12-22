@@ -9,18 +9,13 @@ struct SearchText {
     var scalars: [Scalar] = []
     var origin: [Int32] = []
 
-    enum Spaces {
-        /// 단어 사이의 빈칸을 하나씩 남긴다.
-        case kept
-        /// 한글에 붙은 빈칸을 없앤다. "요금 표"와 "요금표"가 같아지고, 줄이 바뀌며 갈라진 단어도 이어진다.
-        /// 영어 단어 사이의 빈칸은 남는다.
-        case droppedNextToHangul
-    }
-
     init() {}
 
     /// 글자와 숫자만 남긴다. 영어는 소문자로, 전각 문자는 보통 문자로 바꾸고, 3,000은 3000으로 만든다.
-    init(_ text: String, spaces: Spaces) {
+    ///
+    /// 한글에 붙은 빈칸은 없앤다. "요금 표"와 "요금표"가 같아지고, 줄이 바뀌며 갈라진 단어도 이어진다.
+    /// 영어 단어 사이의 빈칸은 남긴다.
+    init(_ text: String) {
         let folded = Self.fold(text)
         scalars.reserveCapacity(folded.scalars.count)
         origin.reserveCapacity(folded.scalars.count)
@@ -28,8 +23,8 @@ struct SearchText {
         for (index, scalar) in folded.scalars.enumerated() {
             if Self.isWordScalar(scalar) {
                 if gap, let last = scalars.last {
-                    let joins = spaces == .droppedNextToHangul && (Hangul.isHangul(last) || Hangul.isHangul(scalar))
-                    if !joins { append(" ", from: folded.origin[index]) }
+                    // 빈칸의 위치를 다음 글자의 위치로 적으면 둘이 한 글자에서 나온 것처럼 보인다. 실제로 떨어진 곳을 적는다.
+                    if !Hangul.isHangul(last), !Hangul.isHangul(scalar) { append(" ", from: origin[origin.count - 1] + 1) }
                 }
                 gap = false
                 append(scalar, from: folded.origin[index])
@@ -52,18 +47,32 @@ struct SearchText {
         return result
     }
 
-    /// 한글에 붙은 빈칸을 뺀 것.
-    func joined() -> SearchText {
-        var result = SearchText()
-        for (index, scalar) in scalars.enumerated() {
-            if scalar == " " {
-                let before = index > 0 && Hangul.isHangul(scalars[index - 1])
-                let after = index + 1 < scalars.count && Hangul.isHangul(scalars[index + 1])
-                if before || after { continue }
-            }
-            result.append(scalar, from: origin[index])
+    /// 글쇠로 푼 글에 `word`가 글자 중간에서 잘리지 않고 들어 있는지. "통제 중부"에 "제주"는 없다.
+    func containsWholeLetters(of word: [Scalar]) -> Bool {
+        var start = 0
+        while let range = scalars.firstRange(of: word, from: start) {
+            let opens = range.lowerBound == 0 || origin[range.lowerBound] != origin[range.lowerBound - 1]
+            let ends = range.upperBound == scalars.count || origin[range.upperBound] != origin[range.upperBound - 1]
+            if opens, ends { return true }
+            start = range.lowerBound + 1
         }
-        return result
+        return false
+    }
+
+    /// 글쇠 범위를 글자 단위로 넓힌다. ㅈㅜㅇㄱ은 "중국"의 ㅈㅜㅇㄱㅜㄱ이 된다.
+    func wholeLetters(around range: Range<Int>) -> Range<Int> {
+        var (start, end) = (range.lowerBound, range.upperBound)
+        while start > 0, origin[start - 1] == origin[start] { start -= 1 }
+        while end < scalars.count, origin[end] == origin[end - 1] { end += 1 }
+        return start..<end
+    }
+
+    /// 원문에서 바로 앞이 빈칸이나 기호인지.
+    func startsWord(at index: Int) -> Bool { index == 0 || scalars[index - 1] == " " || origin[index] - origin[index - 1] > 1 }
+
+    /// "있는 문서"의 "는문"처럼, 단어 중간에서 시작해 다음 단어로 넘어가는지.
+    func straddlesWords(_ range: Range<Int>) -> Bool {
+        !startsWord(at: range.lowerBound) && range.dropFirst().contains(where: startsWord)
     }
 
     private mutating func append(_ scalar: Scalar, from position: Int32) {

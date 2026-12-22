@@ -11,7 +11,7 @@ private func reading(_ lines: String...) -> Reading {
 }
 
 /// 글자를 정해 준 이미지들로 라이브러리를 만든다. 뒤에 온 것이 더 최근이다.
-private func library(_ texts: [String]) async throws -> (Library, Int64) {
+private func makeLibrary(_ texts: [String]) async throws -> (Library, Int64) {
     let library = try Library(at: nil)
     let folder = try await library.addFolder(URL(filePath: "/가짜/폴더", directoryHint: .isDirectory)).id
     try await library.reconcile(folder: folder, with: texts.indices.map { stamp("\($0).png", file: Int64($0 + 1)) })
@@ -28,7 +28,7 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
 
 @Suite struct SearchTests {
     @Test func findsTwoSyllableWords() async throws {
-        let (library, _) = try await library(["환불 안내", "배송 조회"])
+        let (library, _) = try await makeLibrary(["환불 안내", "배송 조회"])
         #expect(names(try await library.search("환불")) == ["0"])
         // "환"과 "회"를 치는 도중에는 화면에 "호"가 보인다.
         #expect(Set(names(try await library.search("호"))) == ["0", "1"])
@@ -36,46 +36,115 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
         #expect(names(try await library.search("배")) == ["1"])
     }
 
-    @Test func realOccurrencesComeBeforeAccidentalOnes() async throws {
-        // "지도"가 "버지 도착"에 걸쳐서도 맞는다.
-        let (library, _) = try await library(["아버지 도착", "지도 보기", "지독한 감기"])
-        let found = names(try await library.search("지도"))
-        #expect(found.first == "1")
-        #expect(Set(found) == ["0", "1", "2"])
+    struct Order: Sendable { let query: String, texts: [String], order: [String] }
+    static let orders: [Order] = [
+        Order(query: "지도", texts: ["지도 보기", "약도와지도", "아버지 도착"], order: ["0", "1", "2"]),
+        Order(query: "요금", texts: ["요금이 올랐습니다", "요금", "통신요금 안내"], order: ["1", "0", "2"]),
+        Order(query: "요그", texts: ["요그르트", "요금 안내", "나요 그래"], order: ["0", "1", "2"]),
+        Order(query: "요금 표", texts: ["표와 요금", "요금표", "요금 표시"], order: ["2", "1", "0"]),
+        Order(query: "요금 ㅍ", texts: ["요금", "요금 표", "요금 안내"], order: ["1", "2", "0"]),
+        Order(query: "id", texts: ["ID 입력", "idea note", "video"], order: ["0", "1", "2"]),
+        Order(query: "ai", texts: ["AI를 쓴다", "email", "AI2"], order: ["2", "0", "1"]),
+        Order(query: "404", texts: ["404 Not Found", "14045", "4040"], order: ["0", "2"]),
+    ]
+
+    /// 맞은 정도가 순서를 정하고, 같으면 최근 것이 먼저다. 뒤에 온 것이 더 최근이다.
+    @Test(arguments: orders) func closerMatchesComeFirst(_ expected: Order) async throws {
+        let (library, _) = try await makeLibrary(expected.texts)
+        #expect(Array(names(try await library.search(expected.query)).prefix(expected.order.count)) == expected.order)
     }
 
-    @Test func newestFirstWhenAsked() async throws {
-        let (library, _) = try await library(["요금 안내", "요금", "요금 요금 요금"])
-        #expect(names(try await library.search("요금", order: .newest)) == ["2", "1", "0"])
+    @Test func amongEqualMatchesTheNewestComesFirst() async throws {
+        let (library, _) = try await makeLibrary(["요금 안내", "요금", "요금 요금 요금"])
+        #expect(names(try await library.search("요금")) == ["2", "1", "0"])
+    }
+
+    @Test func someWordsShowsOnlyTheFullestMatches() async throws {
+        let (library, _) = try await makeLibrary(["지하차도 통제 중부 지방", "제주 3박 4일 숙소", "제주 날씨", "호텔 숙소 제주 바다"])
+        let found = try await library.search("제주 숙소 렌터카비")
+        #expect(found.kind == .someWords && found.missing == ["렌터카비"])
+        #expect(names(found) == ["3", "1"], "한 단어만 맞는 2번과, 글자 중간에 걸친 0번은 나오지 않는다")
+        // 빈칸 뒤의 영어 단어도 온전한 단어로 본다.
+        let (english, _) = try await makeLibrary(["DB connection pool 설정", "connection timed out"])
+        #expect(names(try await english.search("connection pppl")) == ["1", "0"])
+    }
+
+    /// "있는 문서"의 "는문"은 말이 아니다. 논문을 찾는 사람에게 "는문"으로 찾았다고 하면 안 된다.
+    @Test func correctionsDoNotJoinTwoWords() async throws {
+        let (library, _) = try await makeLibrary(["밑에 있는 문서를 보세요", "김치찌개 레시피"])
+        #expect(try await library.search("논문").results.isEmpty)
+        #expect(try await library.search("김치찌게").reading == "김치찌개")
+    }
+
+    /// 글쇠가 한두 개인 단어도 검색어의 일부다. 한 글자짜리는 있는 것을 앞에 놓기만 한다.
+    @Test func shortWordsCountToo() async throws {
+        let (library, _) = try await makeLibrary(["AI 서비스\n월 요금 안내", "요금 안내", "아이폰 5 케이스", "아이폰 15 케이스"])
+        #expect(names(try await library.search("AI 요금")) == ["0"])
+        #expect(names(try await library.search("아이폰 5")) == ["2", "3"])
+        #expect(names(try await library.search("5 케이스")) == ["2", "3"])
+    }
+
+    /// 흔한 단어에서도, 그 말이 많이 나온 것과 방금 찍은 것이 모두 앞쪽에 보여야 한다.
+    @Test func commonWordsShowBothTheMostRelevantAndTheNewest() async throws {
+        var texts = (0..<300).map { "회의 메모 \($0) 그리고 다른 이야기가 길게 이어진다" }
+        texts[40] = "환율 환율 환율"
+        let (library, _) = try await makeLibrary(texts.enumerated().map { $0 == 40 ? $1 : $1 + " 환율" })
+        let found = names(try await library.search("환율"))
+        #expect(found.prefix(5).contains("40") && found.prefix(5).contains("299"))
+        #expect(found.count == 50)
+    }
+
+    /// 긴 글을 붙여 넣어도 검색창이 멈추지 않는다.
+    @Test func pastedTextIsCutShort() async throws {
+        let (library, _) = try await makeLibrary((0..<300).map { "가 나 다 라 마 바 사 \($0) 아주 긴 글의 한 부분입니다" })
+        let long = String(repeating: "가 나 다 없는단어 처음보는말 ", count: 300)
+        let elapsed = try await ContinuousClock().measure { _ = try await library.search(long) }
+        #expect(elapsed < .seconds(1), "\(elapsed)")
+    }
+
+    @Test func oneKeyKeepsTheRecentList() async throws {
+        let (library, _) = try await makeLibrary(["하나", "둘"])
+        for query in ["ㅎ", "h", "1", "ㅎ ㄷ"] { #expect(names(try await library.search(query)) == ["1", "0"]) }
+        #expect(names(try await library.search("하")) == ["0"])
+    }
+
+    /// 주문번호나 금액을 찾는 사람에게 다른 번호를 보여주면 안 된다.
+    @Test func numbersAreNeverCorrected() async throws {
+        let (library, _) = try await makeLibrary(["주문번호 104477812", "결제 금액 1,234,500원"])
+        #expect(try await library.search("104477813").results.isEmpty)
+        #expect(try await library.search("1234600").results.isEmpty)
+        #expect(names(try await library.search("1234500")) == ["1"])
+        #expect(names(try await library.search("104,477,812")) == ["0"])
     }
 
     @Test func emptyQueryShowsRecentOnes() async throws {
-        let (library, _) = try await library(["하나", "둘", "셋"])
+        let (library, _) = try await makeLibrary(["하나", "둘", "셋"])
         #expect(names(try await library.search("  ")) == ["2", "1", "0"])
         #expect(names(try await library.search("", limit: 1)) == ["2"])
     }
 
     @Test func saysWhenItReadTheQueryDifferently() async throws {
-        let (library, _) = try await library(["와이파이 비밀번호", "오늘의 환율"])
+        let (library, _) = try await makeLibrary(["와이파이 비밀번호", "오늘의 환율"])
         let layout = try await library.search("dhkdlvkdl")
-        #expect(names(layout) == ["0"] && layout.reading == "와이파이" && layout.results[0].kind == .otherLayout)
-        let typo = try await library.search("환률 정보")
-        #expect(names(typo) == ["1"] && typo.results[0].kind == .someWords)
+        #expect(names(layout) == ["0"] && layout.reading == "와이파이" && layout.kind == .otherLayout)
+        let some = try await library.search("환률 정보")
+        #expect(names(some) == ["1"] && some.kind == .someWords && some.missing == ["정보"])
         let exact = try await library.search("환율")
-        #expect(exact.reading == nil && exact.results[0].kind == .asTyped)
+        #expect(exact.reading == nil && exact.kind == .asTyped)
         let corrected = try await library.search("오늘의 환률")
-        #expect(corrected.reading == "오늘의환율" || corrected.reading == "오늘의 환율")
+        #expect(corrected.reading == "오늘의 환율" && corrected.kind == .corrected)
         #expect(try await library.search("환률", correctingTypos: false).results.isEmpty)
+        #expect(try await library.search("튕김").missing == ["튕김"])
     }
 
     @Test(arguments: ["\"", "'; DROP TABLE shot; --", "*", "AND OR NOT", "a\"b*", "(", "ㅇ", "…", String(repeating: "가나다라 ", count: 400)])
     func oddQueriesDoNotFail(_ query: String) async throws {
-        let (library, _) = try await library(["보통 글자 and or not", "a b"])
+        let (library, _) = try await makeLibrary(["보통 글자 and or not", "a b"])
         _ = try await library.search(query)
     }
 
     @Test func marksWhatMatched() async throws {
-        let (library, _) = try await library(["오전 10시에 위내\n시경 검사\n요금 표를 보세요"])
+        let (library, _) = try await makeLibrary(["오전 10시에 위내\n시경 검사\n요금 표를 보세요"])
         func marked(_ query: String) async throws -> [String] {
             try await library.search(query).results.flatMap { result in result.highlights.map { String(result.shot.lines[$0.line].text[$0.range]) } }
         }
@@ -88,14 +157,14 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
 
 @Suite struct ReconcileTests {
     @Test func renamingKeepsTheText() async throws {
-        let (library, folder) = try await library(["요금 안내"])
+        let (library, folder) = try await makeLibrary(["요금 안내"])
         try await library.reconcile(folder: folder, with: [stamp("새 이름.png", file: 1)])
         #expect(names(try await library.search("요금")) == ["새 이름"])
         #expect(try await library.counts().waiting == 0)
     }
 
     @Test func swappingNamesKeepsBothTexts() async throws {
-        let (library, folder) = try await library(["요금 안내", "배송 조회"])
+        let (library, folder) = try await makeLibrary(["요금 안내", "배송 조회"])
         try await library.reconcile(folder: folder, with: [stamp("1.png", file: 1), stamp("0.png", file: 2)])
         // 같은 이름에 다른 파일이 왔으므로 다시 읽을 대상이 된다. 틀린 글자가 남아 있으면 안 된다.
         for (query, expected) in [("요금", "1"), ("배송", "0")] {
@@ -105,7 +174,7 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
     }
 
     @Test func editingReadsAgainAndDeletingForgets() async throws {
-        let (library, folder) = try await library(["요금 안내", "배송 조회"])
+        let (library, folder) = try await makeLibrary(["요금 안내", "배송 조회"])
         #expect(try await library.reconcile(folder: folder, with: [stamp("0.png", file: 1), stamp("1.png", file: 2)]) == false)
         try await library.reconcile(folder: folder, with: [stamp("0.png", file: 1, modified: 2)])
         #expect(try await library.search("요금").results.isEmpty)
@@ -147,7 +216,7 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
     }
 
     @Test func removingAFolderForgetsItsText() async throws {
-        let (library, folder) = try await library(["요금 안내"])
+        let (library, folder) = try await makeLibrary(["요금 안내"])
         try await library.removeFolder(folder)
         #expect(try await library.search("요금").results.isEmpty)
         #expect(try await library.counts().total == 0)
@@ -156,29 +225,78 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
 
 @Suite struct PrivacyTests {
     /// 지운 글자가 디스크 어디에도 남지 않는지, 파일을 직접 열어 확인한다.
-    @Test(arguments: ["file", "folder", "all"]) func deletedTextIsGoneFromDisk(_ way: String) async throws {
+    ///
+    /// 색인은 글자를 세 글쇠씩 잘라 저장하므로 단어 전체를 찾아서는 남은 것을 알 수 없다.
+    /// 다른 곳에 나오지 않는 문자로 된 조각(ωжѯ)을 넣고, 지우기 전에는 있고 지운 뒤에는 없는지 본다.
+    @Test(arguments: ["file", "edit", "folder", "all"]) func deletedTextIsGoneFromDisk(_ way: String) async throws {
         let place = FileManager.default.temporaryDirectory.appending(path: "shot-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: place) }
-        let secret = "비밀번호는호랑이", secretKeys = String(scalars: Hangul.keys(of: Array("호랑이".unicodeScalars)))
         let library = try Library(at: place.appending(path: "library.sqlite"))
         let folder = try await library.addFolder(URL(filePath: "/가짜")).id
         var stamps = (1...40).map { stamp("\($0).png", file: Int64($0)) }
         try await library.reconcile(folder: folder, with: stamps)
         while let job = try await library.nextJob() {
-            try await library.save(reading(job.url.lastPathComponent == "7.png" ? secret : "평범한 글자 \(job.id)"), for: job)
+            try await library.save(reading(job.url.lastPathComponent == "7.png" ? "비밀번호는호랑이 ωжѯ" : "평범한 글자 \(job.id)"), for: job)
+        }
+        func traces() throws -> [String] {
+            let files = try FileManager.default.contentsOfDirectory(at: place, includingPropertiesForKeys: nil).map { try Data(contentsOf: $0) }
+            return ["호랑이", String(scalars: Hangul.keys(of: Array("호랑이".unicodeScalars))), "ωжѯ"].filter { trace in
+                files.contains { $0.range(of: Data(trace.utf8)) != nil }
+            }
         }
         #expect(try await library.search("호랑이").results.count == 1)
+        #expect(try traces().count == 3, "지우기 전에는 세 가지가 모두 보여야 시험이 뜻이 있다")
         switch way {
         case "file": stamps.removeAll { $0.path == "7.png" }; try await library.reconcile(folder: folder, with: stamps)
+        case "edit": stamps[6].modified = 2; try await library.reconcile(folder: folder, with: stamps)
         case "folder": try await library.removeFolder(folder)
-        default: try await library.deleteAllText()
+        default: try await library.deleteEverything()
         }
         #expect(try await library.search("호랑이").results.isEmpty)
-        for file in try FileManager.default.contentsOfDirectory(at: place, includingPropertiesForKeys: nil) {
-            let bytes = try Data(contentsOf: file)
-            #expect(bytes.range(of: Data("호랑이".utf8)) == nil, "\(file.lastPathComponent)에 글자가 남음")
-            #expect(bytes.range(of: Data(secretKeys.utf8)) == nil, "\(file.lastPathComponent)에 자모가 남음")
+        #expect(try traces() == [])
+    }
+
+    /// 다른 프로세스(명령줄 도구)가 읽는 중이면 그 자리에서는 못 비운다. 다음에 폴더를 훑을 때 비운다.
+    @Test func deletedTextIsCleanedLaterWhenSomeoneIsReading() async throws {
+        let place = FileManager.default.temporaryDirectory.appending(path: "shot-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: place) }
+        let file = place.appending(path: "library.sqlite"), library = try Library(at: file)
+        let folder = try await library.addFolder(URL(filePath: "/가짜")).id
+        try await library.reconcile(folder: folder, with: [stamp("a.png", file: 1)])
+        try await library.save(reading("ωжѯ"), for: try #require(try await library.nextJob()))
+        func isLeft() throws -> Bool {
+            try FileManager.default.contentsOfDirectory(at: place, includingPropertiesForKeys: nil).contains { try Data(contentsOf: $0).range(of: Data("ωжѯ".utf8)) != nil }
         }
+        let other = try Database(path: file.path(percentEncoded: false))
+        try other.execute("BEGIN")
+        _ = try other.rows("SELECT count(*) FROM shot") { $0.integer(0) }
+        try await library.reconcile(folder: folder, with: [])
+        #expect(try isLeft(), "읽는 중에는 남는다")
+        try other.execute("COMMIT")
+        try await library.reconcile(folder: folder, with: [])
+        #expect(try !isLeft())
+    }
+
+    @Test func saysSoWhenTextCouldNotBeRemoved() async throws {
+        let place = try TemporaryFolder(), file = place.file("library.sqlite")
+        let library = try Library(at: file)
+        let folder = try await library.addFolder(URL(filePath: "/가짜")).id
+        try await library.reconcile(folder: folder, with: [stamp("a.png", file: 1)])
+        let other = try Database(path: file.path(percentEncoded: false))
+        try other.execute("BEGIN")
+        _ = try other.rows("SELECT count(*) FROM shot") { $0.integer(0) }
+        await #expect(throws: DatabaseError.self) { try await library.deleteEverything() }
+        try other.execute("COMMIT")
+        try await library.deleteEverything()
+    }
+
+    /// 색인을 남의 폴더에 만들 때, 그 폴더를 통째로 백업에서 빼면 안 된다.
+    @Test func doesNotExcludeSomeoneElsesFolderFromBackup() async throws {
+        let place = try TemporaryFolder()
+        try Data("논문".utf8).write(to: place.file("논문.txt"))
+        _ = try Library(at: place.file("library.sqlite"))
+        #expect(try place.url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup != true)
+        #expect(try place.file("논문.txt").resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup != true)
     }
 
     @Test func onlyTheOwnerCanReadTheFiles() async throws {
@@ -191,5 +309,22 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
             #expect(mode == 0o600, "\(file.lastPathComponent)")
         }
         #expect(try place.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    }
+}
+
+@Suite struct VersionTests {
+    /// 글자를 다듬는 규칙이 바뀌면 이미지를 다시 읽지 않고 색인만 새로 만든다.
+    @Test func olderIndexIsRebuiltFromStoredText() async throws {
+        let place = try TemporaryFolder(), file = place.file("library.sqlite")
+        var library: Library? = try Library(at: file)
+        let folder = try await library!.addFolder(URL(filePath: "/가짜")).id
+        try await library!.reconcile(folder: folder, with: [stamp("a.png", file: 1)])
+        try await library!.save(reading("요금 안내"), for: try #require(try await library!.nextJob()))
+        library = nil
+        let raw = try Database(path: file.path(percentEncoded: false))
+        try raw.execute("DELETE FROM words; PRAGMA user_version = 0")
+        #expect(names(try await Library(at: file).search("요금")) == ["a"])
+        try raw.execute("PRAGMA user_version = 99")
+        #expect(throws: DatabaseError.self) { try Library(at: file) }
     }
 }
