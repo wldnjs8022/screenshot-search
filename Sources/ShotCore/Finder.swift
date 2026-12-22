@@ -86,7 +86,8 @@ struct Finder {
             try Task.checkCancellation()
             guard let text = try readableText(id) else { continue }
             groups[query.closeness(in: text).rawValue].append(id)
-            if groups[0].count == limit { break }
+            // 더 잘 맞을 수는 없는 것으로 다 찼다. 단어가 하나면 이어져 있을 것이 없으므로 온전히 있는 것이 가장 좋은 것이다.
+            if groups[(query.words.count > 1 ? Query.Closeness.phrase : .words).rawValue].count == limit { break }
         }
         return (Array(groups.joined().prefix(limit)), groups.firstIndex { !$0.isEmpty }.flatMap(Query.Closeness.init))
     }
