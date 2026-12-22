@@ -431,6 +431,25 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
         #expect(try await library.counts().read == 400 - count)
     }
 
+    /// 지운 직후에 앱이 꺼져서 파일을 새로 쓰지 못했으면, 다음에 열 때 마저 한다.
+    @Test func openingFinishesTheCleaning() async throws {
+        let place = try TemporaryFolder(), file = place.file("library.sqlite")
+        var library: Library? = try Library(at: file)
+        let folder = try await library!.addFolder(URL(filePath: "/가짜")).id
+        try await library!.reconcile(folder: folder, with: [stamp("a.png", file: 1), stamp("b.png", file: 2)])
+        while let job = try await library!.nextJob() { try await library!.save(reading(job.url.lastPathComponent == "a.png" ? "ωжѯ" : "요금 안내"), for: job) }
+        library = nil
+        func isLeft() throws -> Bool { try Data(contentsOf: file).range(of: Data("ωжѯ".utf8)) != nil }
+        do {
+            let raw = try Database(path: file.path(percentEncoded: false))
+            try raw.execute("PRAGMA foreign_keys = ON; PRAGMA secure_delete = OFF; DELETE FROM shot WHERE path = 'a.png'; PRAGMA wal_checkpoint(TRUNCATE)")
+        }
+        #expect(try isLeft(), "열기 전에는 남아 있어야 시험이 뜻이 있다")
+        library = try Library(at: file)
+        #expect(try !isLeft())
+        #expect(names(try await library!.search("요금")) == ["b"])
+    }
+
     /// 글쇠 색인에서 한 장씩 지우면 한 장에 4ms쯤 걸린다. 몇천 장을 지우는 동안 검색이 멈추면 안 된다.
     @Test(arguments: ["files", "folder", "all"]) func deletingManyIsQuick(_ way: String) async throws {
         let place = try TemporaryFolder(), file = place.file("library.sqlite"), library = try Library(at: file)
