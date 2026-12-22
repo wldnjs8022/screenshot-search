@@ -127,11 +127,9 @@ public actor Indexer {
                 try? await library.putBack(job)
             }
         } catch Worker.Failure.unreadable {
-            if Self.isThere(job.url) { try? await library.giveUp(on: job) } else {
-                // 읽는 사이에 디스크를 뺐거나 파일을 옮겼다. 포기로 적으면 다시 꽂아도 읽지 않는다. 폴더부터 다시 본다.
-                try? await library.putBack(job)
-                needsScan = true
-            }
+            // 읽는 사이에 디스크를 뺐거나 파일을 옮겼을 수 있다. 그것까지 포기로 적으면 다시 꽂아도 읽지 않는다. 폴더부터 다시 본다.
+            // 세어 둔 횟수는 그대로 둔다. 목록에는 있는데 열리지는 않는 이상한 디스크에서 끝없이 되풀이하지 않는다.
+            if Self.isThere(job.url) { try? await library.giveUp(on: job) } else { needsScan = true }
         } catch Worker.Failure.notPermitted {
             // 이미지마다 포기로 적으면 권한을 다시 줘도 읽지 않게 된다. 이 폴더만 건너뛴다.
             status.unreachable.insert(job.folder)
