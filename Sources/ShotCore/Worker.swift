@@ -131,6 +131,8 @@ public final class Worker: ImageReader, @unchecked Sendable {
         new.standardInput = requests
         new.standardOutput = answers
         new.standardError = FileHandle.nullDevice
+        // 처음에는 수천 장을 읽는다. 맥이 한가하면 속도가 같고, 바쁘면 쓰고 있는 앱에 양보한다.
+        new.qualityOfService = .utility
         // 죽은 프로세스에 쓰다가 앱까지 끝나지 않게 한다.
         _ = fcntl(requests.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try new.run()
