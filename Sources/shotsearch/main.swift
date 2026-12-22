@@ -5,23 +5,25 @@ let usage = """
     개발과 시험에 쓰는 도구다. 앱의 색인은 열지 않는다.
 
     shotsearch index <폴더>… [--every-image]   폴더의 스크린샷을 읽어 색인한다. 바뀐 것만 다시 읽는다.
+                                              --every-image를 붙이면 스크린샷이 아닌 이미지도 읽는다.
     shotsearch search <검색어>                 스크린샷을 찾는다.
     shotsearch status                          폴더와 읽은 이미지 수를 보여준다.
     shotsearch forget                          읽은 글자와 폴더 설정을 모두 지운다. 이미지는 그대로 둔다.
     shotsearch read <이미지>                   이미지 한 장에서 읽은 글자를 보여준다.
-    shotsearch eval [--images] [--misses]      평가 자료로 점수를 낸다. --images를 붙이면 이미지부터 다시 읽는다.
+    shotsearch eval [--images] [--misses]      평가 자료로 점수를 낸다. --images를 붙이면 이미지부터 다시 읽고,
+                                              --misses를 붙이면 1위로 찾지 못한 검색어를 보여준다.
     shotsearch eval --orders <횟수>            찍은 순서를 섞어 가며 여러 번 재고 평균을 낸다.
-    shotsearch speed [이미지 수]               이미지가 많을 때 검색 속도를 잰다.
+    shotsearch speed                          검색어마다 걸리는 시간을 잰다. 많은 이미지로 재려면 --text를 준다.
 
     --library <파일>  색인 파일의 위치. index, search, status, forget에 꼭 필요하다.
     --eval <폴더>     평가 자료의 위치. 없으면 eval.
     --save <파일>     eval이 이미지에서 읽은 글자를 저장한다.
-    --text <파일>     eval이 ocr.jsonl 대신 쓸 글자.
+    --text <파일>     eval과 speed가 ocr.jsonl 대신 쓸 글자.
     --queries <파일>  eval이 queries.jsonl 대신 쓸 검색어.
     --shuffle <숫자>  eval이 찍은 순서를 섞는다. 숫자가 같으면 순서도 같다.
     """
 
-/// 이름이 있는 것(--newest)과 없는 것(검색어)을 나눈다.
+/// 이름이 있는 것(--library)과 없는 것(검색어)을 나눈다.
 struct Arguments {
     var words: [String] = []
     var flags: Set<String> = []
@@ -116,7 +118,9 @@ func search(_ arguments: Arguments) async throws {
 func openEvaluation(_ arguments: Arguments) throws -> Evaluation {
     let folder = URL(filePath: arguments.values["--eval"] ?? "eval", directoryHint: .isDirectory)
     guard FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else { throw Problem("평가 자료가 없습니다. 저장소 폴더에서 실행하거나 --eval <폴더>로 알려주세요.") }
-    return try Evaluation(folder: folder, questions: arguments.values["--queries"].map { URL(filePath: $0) })
+    let questions = arguments.values["--queries"].map { URL(filePath: $0) } ?? folder.appending(path: "queries.jsonl")
+    guard FileManager.default.fileExists(atPath: questions.path(percentEncoded: false)) else { throw Problem("검색어 파일이 없습니다: \(shortened(questions.path(percentEncoded: false)))") }
+    return try Evaluation(folder: folder, questions: questions)
 }
 
 func evaluate(_ arguments: Arguments) async throws {
@@ -160,8 +164,8 @@ func evaluateInManyOrders(_ evaluation: Evaluation, _ text: URL?, _ times: Int) 
 
 func measureSpeed(_ arguments: Arguments) async throws {
     let evaluation = try openEvaluation(arguments)
-    let count = arguments.words.dropFirst().first.flatMap(Int.init) ?? 10_000
-    let library = try await evaluation.libraryOfMixedLines(count: count)
+    let library = try await evaluation.libraryFromStoredText(arguments.values["--text"].map { URL(filePath: $0) }, shuffle: 1)
+    let count = try await library.counts().read
     let clock = ContinuousClock()
     for (name, correcting) in [("치는 중(오타를 고치지 않음)", false), ("멈췄을 때(오타까지)", true)] {
         var times: [Duration] = []
@@ -170,7 +174,7 @@ func measureSpeed(_ arguments: Arguments) async throws {
         }
         times.sort()
         func at(_ share: Double) -> String { times[Int(Double(times.count - 1) * share)].formatted(.units(allowed: [.milliseconds], fractionalPart: .show(length: 1))) }
-        print("\(name)\t이미지 \(count)장\t중간 \(at(0.5))\t95% \(at(0.95))\t최대 \(at(1))")
+        print("\(name)\t이미지 \(count.formatted())장\t중간 \(at(0.5))\t95% \(at(0.95))\t최대 \(at(1))")
     }
 }
 

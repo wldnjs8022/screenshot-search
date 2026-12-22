@@ -10,4 +10,4 @@ dist/
 *.sqlite-*
 *.db
 # anything measured on a person's own screenshots stays on their Mac
-/private/
+private/

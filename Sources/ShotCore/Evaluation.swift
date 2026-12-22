@@ -6,7 +6,7 @@ public struct Evaluation: Sendable {
         public let id, text, type: String
         public let relevant: [String]
         /// 주제가 스치기만 하는 이미지. 정답도 오답도 아니어서 순위에서 뺀다.
-        public let borderline: [String]
+        public let borderline: [String]?
     }
 
     public struct Score: Sendable, Equatable {
@@ -107,30 +107,13 @@ public struct Evaluation: Sendable {
         try Data((lines.sorted { $0.0 < $1.0 }.map(\.1).joined(separator: "\n") + "\n").utf8).write(to: file)
     }
 
-    /// 속도를 재려고, 평가 자료의 줄을 섞어 만든 이미지로 채운 라이브러리.
-    public func libraryOfMixedLines(count: Int) async throws -> Library {
-        let documents: [Recognized] = try Self.lines(of: folder.appending(path: "ocr.jsonl"))
-        let lines = documents.flatMap(\.lines).map(\.text)
-        let library = try Library(at: nil)
-        let images = try await library.addFolder(folder.appending(path: "mixed"), includingEveryImage: true)
-        try await library.reconcile(folder: images.id, with: (1...count).map {
-            FileStamp(path: "\($0).png", file: Int64($0), size: 1, modified: 1, taken: Double($0))
-        })
-        var random = SplitMix(state: 20_261_222)
-        while let job = try await library.nextJob() {
-            let picked = (0..<Int.random(in: 10...60, using: &random)).map { _ in lines[Int.random(in: lines.indices, using: &random)] }
-            try await library.save(Reading(width: 0, height: 0, lines: picked.map { TextLine(text: $0, box: Box(x: 0, y: 0, width: 0, height: 0)) }), for: job)
-        }
-        return library
-    }
-
     /// `step`을 주면 그만큼 건너뛰며 일부만 물어본다.
     public func run(on library: Library, every step: Int = 1) async throws -> [Outcome] {
         var outcomes: [Outcome] = []
         for number in stride(from: 0, to: questions.count, by: step) {
             let question = questions[number]
             let found = try await library.search(question.text)
-            let ranked = found.results.map { $0.shot.url.deletingPathExtension().lastPathComponent }.filter { !question.borderline.contains($0) }
+            let ranked = found.results.map { $0.shot.url.deletingPathExtension().lastPathComponent }.filter { question.borderline?.contains($0) != true }
             let place = ranked.firstIndex(where: question.relevant.contains)
             outcomes.append(Outcome(question: question, rank: place.map { $0 + 1 }, kind: found.kind, reading: found.reading, count: ranked.count))
         }

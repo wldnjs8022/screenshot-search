@@ -18,7 +18,7 @@ public actor Library {
 
     private enum State: Int64 { case waiting = 0, read, failed, onlyInCloud }
 
-    /// 앱과 명령줄 도구가 함께 쓰는 자리.
+    /// 앱의 색인이 있는 자리. 명령줄 도구는 열지 않는다.
     public static let standardLocation = URL.applicationSupportDirectory.appending(path: "ScreenshotSearch/library.sqlite")
 
     /// `url`이 nil이면 메모리에만 만든다(시험용).

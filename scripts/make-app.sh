@@ -21,6 +21,7 @@ if [[ ! -f .build/AppIcon.icns || scripts/icon.swift -nt .build/AppIcon.icns ]];
 fi
 cp .build/AppIcon.icns $app/Contents/Resources/
 
+xattr -cr $app  # Finder나 iCloud가 붙인 표시가 있으면 서명할 수 없다
 codesign --force --options runtime --sign "${SIGN_ID:--}" dist/shotsearch $app
 codesign --verify --strict $app
 echo "만들었습니다: $app"

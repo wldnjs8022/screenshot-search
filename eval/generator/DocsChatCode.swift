@@ -41,14 +41,14 @@ func chatWork(_ c: Canvas) {
         c.text("# " + n, 22, y, 14, i == 1 ? .white : hex(0xB6BBC4))
     }
     c.text("다이렉트 메시지", 20, 282, 12, dSub, w: .medium)
-    for (i, n) in ["정유나", "한지호", "오세린"].enumerated() { let y = 306 + CGFloat(i) * 30; c.circle(30, y + 10, 4, i == 2 ? hex(0x5A606B) : hex(0x3BB273)); c.text(n, 44, y, 14, hex(0xB6BBC4)) }
+    for (i, n) in ["정유나", "문세아", "오세린"].enumerated() { let y = 306 + CGFloat(i) * 30; c.circle(30, y + 10, 4, i == 2 ? hex(0x5A606B) : hex(0x3BB273)); c.text(n, 44, y, 14, hex(0xB6BBC4)) }
     c.text("# 배포-알림", 254, 16, 16, .white, w: .bold); c.text("서비스 배포와 되돌리기 기록을 남기는 곳", 254, 40, 12, dSub); c.line(230, 66, c.w, 66, dRule)
     let msgs: [(String, String, String, UInt32, Bool)] = [
         ("deploy-bot", "14:02", "v2.14.0 배포를 시작합니다 (production)", 0x6D7ACF, true),
-        ("한지호", "14:09", "결제 API 응답 시간이 5초까지 올라갔어요. 배포 멈춰 주세요 🚨", 0xC0713B, false),
+        ("문세아", "14:09", "결제 API 응답 시간이 5초까지 올라갔어요. 배포 멈춰 주세요 🚨", 0xC0713B, false),
         ("정유나", "14:10", "네, 롤백 시작했습니다. v2.13.6으로 되돌리는 중이에요", 0x3E9C8A, false),
         ("deploy-bot", "14:12", "Rollback finished in 94s. All health checks passed ✅", 0x6D7ACF, true),
-        ("한지호", "14:31", "원인은 DB connection pool 설정이었어요. 최댓값이 10으로 들어가 있었네요. 100으로 고쳐서 다시 올리겠습니다.", 0xC0713B, false),
+        ("문세아", "14:31", "원인은 DB connection pool 설정이었어요. 최댓값이 10으로 들어가 있었네요. 100으로 고쳐서 다시 올리겠습니다.", 0xC0713B, false),
         ("정유나", "14:33", "회고 문서는 제가 내일 오전까지 올릴게요 🙏", 0x3E9C8A, false)]
     var y: CGFloat = 90
     for m in msgs {

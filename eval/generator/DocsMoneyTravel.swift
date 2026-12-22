@@ -44,7 +44,7 @@ func rcptMart(_ c: Canvas) {
     y = pair(c, "받을 금액", "36,700원", y, a, b, 21, ink, w: .bold, f: .neo); c.line(a, y, b, y, ink); y += 10
     y = pair(c, "체크카드 (일시불)", "36,700", y, a, b, 12.5, ink, f: .neo); y = pair(c, "승인 번호", "00917345", y, a, b, 12.5, ink, f: .neo)
     y = c.text("교환과 환불은 7일 안에 구매한 매장에서 할 수 있습니다. 신선 식품은 제외됩니다.", a, y + 4, 11.5, sub, f: .neo, width: b - a, wrap: .char)
-    bars(c, a + 30, y + 12, b - a - 60, 44, ink, seed: 5); c.text("2611 0319 2600 4021", c.w / 2, y + 60, 11.5, ink, f: .neo, align: .center)
+    bars(c, a + 30, y + 12, b - a - 60, 44, ink, seed: 5); c.text("0026 1103 1926 4021", c.w / 2, y + 60, 11.5, ink, f: .neo, align: .center)
 }
 
 func rcptEn(_ c: Canvas) {

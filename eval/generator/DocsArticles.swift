@@ -25,7 +25,7 @@ func artSleep(_ c: Canvas) {
 }
 
 func artCoral(_ c: Canvas) {
-    c.fill(.white); c.text("THE TIDEWATER REVIEW", c.w / 2, 20, 17, ink, w: .bold, f: .times, align: .center, track: 3); c.line(50, 54, c.w - 50, 54, ink, 1); c.text("SCIENCE", 50, 70, 12, hex(0x0F766E), w: .bold, track: 1.2)
+    c.fill(.white); c.text("THE OAKHAVEN REVIEW", c.w / 2, 20, 17, ink, w: .bold, f: .times, align: .center, track: 3); c.line(50, 54, c.w - 50, 54, ink, 1); c.text("SCIENCE", 50, 70, 12, hex(0x0F766E), w: .bold, track: 1.2)
     c.text("Reefs bounce back faster where fishing is banned", 50, 92, 32, ink, w: .bold, f: .times); c.text("A ten-year survey of 46 sites suggests that leaving the fish alone helps the coral.", 50, 140, 17, sub, f: .times); c.text("By Nora Ellison · September 4, 2026", 50, 172, 13, sub)
     c.clip(50, 204, 340, 230, r: 4) { c.gradient(50, 204, 340, 230, [hex(0x1FA2C4), hex(0x0B4F6C)]); c.rect(50, 402, 340, 32, hex(0xD9C08E)); var g = Rng(8)
         for i in 0..<9 { let x = 66 + CGFloat(i) * 38, col = [hex(0xFF7F6B), hex(0xF7B267), hex(0xC86FC9), hex(0xFF9EB5)][i % 4]; for k in 0..<5 { let a = -1.57 + CGFloat(k - 2) * 0.32, l = g.range(40, 86); c.line(x, 410, x + cos(a) * l, 410 + sin(a) * l, col, 7); c.circle(x + cos(a) * l, 410 + sin(a) * l, 5, col) } }

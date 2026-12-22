@@ -83,7 +83,7 @@ func calWeek(_ c: Canvas) {
 }
 
 func calExam(_ c: Canvas) {
-    c.fill(.white); c.text("2학기 기말고사 시간표", c.w / 2, 26, 24, ink, w: .bold, f: .neo, align: .center); c.text("하늘고등학교 2학년", c.w / 2, 62, 14, sub, f: .neo, align: .center)
+    c.fill(.white); c.text("2학기 기말고사 시간표", c.w / 2, 26, 24, ink, w: .bold, f: .neo, align: .center); c.text("물빛고등학교 2학년", c.w / 2, 62, 14, sub, f: .neo, align: .center)
     let rows = [["교시", "14일 (월)", "15일 (화)", "16일 (수)", "17일 (목)"], ["1교시  09:00", "국어", "수학", "영어", "통합과학"], ["2교시  10:20", "한국사", "자습", "통합사회", "기술·가정"], ["3교시  11:40", "정보", "제2외국어", "자습", "–"]]
     c.table(40, 104, [170, 160, 160, 160, 160], rows, rowH: 62, size: 16, fg: ink, head: .white, headBg: hex(0x3E5C76), grid: hex(0xC9D1DA), vertical: true, align: [.center, .center, .center, .center, .center], f: .neo) { r, k, s in s == "자습" || s == "–" ? hex(0xA7AEB8) : nil }
     c.text("· 시작 10분 전까지 자리에 앉아 주세요. 늦으면 들어갈 수 없습니다.", 44, 374, 14, sub, f: .neo); c.text("· 컴퓨터용 사인펜과 학생증을 가져오세요. 전자 기기는 모두 꺼서 제출합니다.", 44, 400, 14, sub, f: .neo)

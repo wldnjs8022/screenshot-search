@@ -82,13 +82,13 @@ func jobAd(_ c: Canvas) {
 
 func clinic(_ c: Canvas) {
     c.fill(.white); c.rect(0, 0, c.w, 60, hex(0xF7F7F8)); c.symbol("chevron.left", 22, 30, 17, hex(0x0A6CFF), w: .semibold); c.text("02-000-7719", c.w / 2, 19, 16, ink, w: .semibold, align: .center); c.line(0, 60, c.w, 60, rule); c.text("12월 22일 화요일 오전 9:05", c.w / 2, 78, 11.5, sub, align: .center)
-    let t = "[늘푸른내과의원]\n김도윤 님, 12월 29일 (화) 오전 10시 20분에 위내시경이 잡혀 있습니다.\n\n- 전날 밤 9시부터 물을 포함해 아무것도 드시지 마세요.\n- 드시는 약이 있으면 미리 알려 주세요.\n- 끝난 뒤에는 어지러울 수 있으니 직접 운전하지 마세요.\n시간을 바꾸시려면 이 번호로 전화 주세요."
+    let t = "[물빛내과의원]\n김도윤 님, 12월 29일 (화) 오전 10시 20분에 위내시경이 잡혀 있습니다.\n\n- 전날 밤 9시부터 물을 포함해 아무것도 드시지 마세요.\n- 드시는 약이 있으면 미리 알려 주세요.\n- 끝난 뒤에는 어지러울 수 있으니 직접 운전하지 마세요.\n시간을 바꾸시려면 이 번호로 전화 주세요."
     c.rect(16, 106, 330, 268, hex(0xE9E9EB), r: 18); c.text(t, 32, 118, 15, ink, width: 298, lh: 1.45, wrap: .char)
     c.rect(16, c.h - 46, c.w - 32, 34, .white, r: 17, stroke: hex(0xD0D2D7)); c.text("문자 메시지", 32, c.h - 39, 13.5, hex(0xA0A4AB))
 }
 
 func healthResult(_ c: Canvas) {
-    c.fill(.white); c.text("건강검진 결과표", 40, 28, 24, ink, w: .bold, f: .neo); c.text("김도윤 · 2026년 11월 6일 · 늘푸른내과의원", 40, 66, 13.5, sub, f: .neo)
+    c.fill(.white); c.text("건강검진 결과표", 40, 28, 24, ink, w: .bold, f: .neo); c.text("김도윤 · 2026년 11월 6일 · 물빛내과의원", 40, 66, 13.5, sub, f: .neo)
     let rows = [["항목", "결과", "정상 범위", "판정"], ["혈압", "118 / 76 mmHg", "120 / 80 미만", "정상"], ["공복 혈당", "104 mg/dL", "100 미만", "주의"], ["총콜레스테롤", "212 mg/dL", "200 미만", "주의"], ["중성지방", "131 mg/dL", "150 미만", "정상"], ["간 수치 (ALT)", "22 U/L", "35 이하", "정상"], ["체질량지수", "23.4 kg/m²", "18.5 – 24.9", "정상"], ["요단백", "음성", "음성", "정상"], ["시력 (왼쪽 / 오른쪽)", "0.8 / 1.0", "0.5 이상", "정상"]]
     c.table(40, 100, [220, 190, 190, 140], rows, rowH: 38, size: 14.5, fg: ink, head: hex(0x3E5C76), headBg: hex(0xEAF1F6), grid: hex(0xDCE3EA), align: [.left, .left, .left, .center], f: .neo) { r, k, v in k == 3 && r > 0 ? (v == "주의" ? hex(0xD9701A) : hex(0x1D8F4E)) : (r > 0 && k == 1 && (r == 2 || r == 3) ? hex(0xD9701A) : nil) }
     c.rect(40, 460, 740, 84, hex(0xFFF6EC), r: 8); c.text("의사 소견", 60, 472, 14, hex(0xB45309), w: .bold, f: .neo); c.text("공복 혈당이 경계에 있습니다. 단 음료를 줄이고 하루 30분 걷기를 권합니다. 석 달 뒤 다시 재 보시기 바랍니다.", 60, 496, 14, ink, f: .neo, width: 700)

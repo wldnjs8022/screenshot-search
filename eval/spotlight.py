@@ -29,7 +29,8 @@ try:
     for _ in range(60):
         time.sleep(1)
         if len(ask("kMDItemTextContent == '*'")) >= expected: break
-    else: sys.exit("Spotlight has not indexed the folder after a minute. Try one outside ~/Library.")
+    else: sys.exit("Spotlight has not indexed the folder after a minute. It skips hidden folders (any name in the path that starts with a dot), "
+                   "/tmp, and places excluded in System Settings. Try another folder.")
     time.sleep(5)
 
     answers = [{"id": query["id"], "found": ask("-interpret", query["text"])} for query in lines("queries.jsonl")]
