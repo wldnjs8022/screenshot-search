@@ -95,6 +95,14 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
         #expect(combined([], [line("하나")]) == ["하나"])
     }
 
+    /// 왼쪽은 러시아 글자가 섞인 것이다. 눈으로는 구별되지 않는다.
+    @Test func lookalikeLettersBecomeLatin() {
+        #expect(TextReader.latin("\u{410}\u{422}\u{420}.") == "ATP.")
+        #expect(TextReader.latin("$ \u{441}p /Volumes") == "$ cp /Volumes")
+        #expect(TextReader.latin("Привет ATP") == "Привет ATP")
+        #expect(TextReader.latin("요금 plan") == "요금 plan")
+    }
+
     @Test func transparentAndRotatedImages() throws {
         let folder = try TemporaryFolder()
         for gray in [0.0, 1.0] {

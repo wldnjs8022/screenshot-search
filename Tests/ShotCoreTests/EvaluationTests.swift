@@ -19,6 +19,24 @@ import Testing
         #expect(hopeless.reduce(0) { $0 + $1.onlyWrong - $1.onlyWrongBySomeWords } <= 3)
     }
 
+    /// 화면에 적힌 단어는 그 화면을 찾아야 하고, 치는 도중에도 목록에서 사라지면 안 된다. 단어 4,588개 가운데 서른 개에 하나씩만 본다.
+    @Test func everyWordFindsItsScreenWhileTyping() async throws {
+        let library = try await Evaluation(folder: Self.folder).libraryFromStoredText()
+        var number = 0
+        for shot in try await library.search("", limit: 100).results.map(\.shot) {
+            for word in Set(shot.lines.flatMap { $0.text.split(separator: " ") }.map(String.init)).sorted() where !Query(word).isTooShort {
+                number += 1
+                guard number % 30 == 0 else { continue }
+                let keys = SearchText(word).keys().scalars
+                for typed in [word] + (2..<max(keys.count, 2)).map({ String(scalars: Hangul.compose(Array(keys[..<$0]))) }) {
+                    let found = try await library.search(typed, correctingTypos: false, limit: 100)
+                    #expect(found.results.contains { $0.id == shot.id }, "\(shot.url.lastPathComponent)의 ‘\(word)’를 ‘\(typed)’까지 쳤을 때")
+                }
+            }
+        }
+        #expect(number > 4_000)
+    }
+
     /// 한 글쇠를 틀린 검색어 2,242개 가운데 스무 개에 하나씩만 본다. 전부는 `shotsearch eval --queries eval/slips.jsonl`로 잰다.
     @Test func oneWrongKeyIsForgiven() async throws {
         let evaluation = try Evaluation(folder: Self.folder, questions: Self.folder.appending(path: "slips.jsonl"))

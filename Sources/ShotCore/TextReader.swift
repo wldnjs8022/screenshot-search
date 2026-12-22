@@ -118,9 +118,18 @@ public enum TextReader {
         return (request.results ?? []).compactMap { observation in
             guard let text = observation.topCandidates(1).first?.string, !text.isEmpty else { return nil }
             let box = observation.boundingBox
-            return TextLine(text: text, box: Box(x: box.minX * width, y: (1 - box.maxY) * height, width: box.width * width, height: box.height * height))
+            return TextLine(text: latin(text), box: Box(x: box.minX * width, y: (1 - box.maxY) * height, width: box.width * width, height: box.height * height))
         }
     }
+
+    /// 언어를 알아서 정하게 하면 ATP를 모양이 같은 러시아 글자로 읽을 때가 있다. 그대로 두면 검색되지 않고, 복사한 명령도 듣지 않는다.
+    /// 진짜 러시아어에는 로마자와 닮지 않은 글자가 섞여 있으므로 그런 줄은 건드리지 않는다.
+    static func latin(_ text: String) -> String {
+        let russian = text.unicodeScalars.filter { (0x0400...0x04FF).contains($0.value) }
+        guard !russian.isEmpty, russian.allSatisfy({ lookalikes[$0] != nil }) else { return text }
+        return String(scalars: text.unicodeScalars.map { lookalikes[$0] ?? $0 })
+    }
+    private static let lookalikes = Dictionary(uniqueKeysWithValues: zip("АВЕКМНОРСТУХаеорстух".unicodeScalars, "ABEKMHOPCTYXaeopctyx".unicodeScalars))
 
     /// 같은 줄이면 한글은 언어를 정해 놓은 쪽을, 나머지는 자동 쪽을 믿는다. 한쪽에만 있는 줄은 살린다.
     static func combine(fixed: [TextLine], detected: [TextLine]) -> [TextLine] {
