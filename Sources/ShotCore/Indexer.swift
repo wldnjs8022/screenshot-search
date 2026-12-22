@@ -116,9 +116,10 @@ public actor Indexer {
     }
 
     private func read(_ job: Library.Job) async {
-        let start = ContinuousClock.now
+        // 맥이 잠든 시간은 세지 않는다.
+        let start = SuspendingClock.now
         defer {
-            let seconds = (ContinuousClock.now - start) / .seconds(1)
+            let seconds = (SuspendingClock.now - start) / .seconds(1)
             status.secondsPerImage = status.secondsPerImage.map { $0 * 0.9 + seconds * 0.1 } ?? seconds
         }
         do {
@@ -127,20 +128,28 @@ public actor Indexer {
                 status.trouble = .library(error.localizedDescription)
                 try? await library.putBack(job)
             }
-        } catch Worker.Failure.unreadable {
+        } catch Worker.Failure.unreadable(let problem) {
             // 읽는 사이에 디스크를 뺐거나 파일을 옮겼을 수 있다. 그것까지 포기로 적으면 다시 꽂아도 읽지 않는다. 폴더부터 다시 본다.
             // 세어 둔 횟수는 그대로 둔다. 목록에는 있는데 열리지는 않는 이상한 디스크에서 끝없이 되풀이하지 않는다.
-            if Self.isThere(job.url) { try? await library.giveUp(on: job) } else { needsScan = true }
+            guard Self.isThere(job.url) else { needsScan = true; return }
+            // 이미지는 열었는데 글자를 못 읽었으면, 다른 이미지도 모두 못 읽는 상태인지 본다.
+            if problem == .notAnImage || problem == .tooLarge { try? await library.giveUp(on: job) }
+            else if await reader.isWorking() { try? await library.giveUp(on: job) }
+            else { await stop(at: job) }
         } catch Worker.Failure.notPermitted {
             // 이미지마다 포기로 적으면 권한을 다시 줘도 읽지 않게 된다. 이 폴더만 건너뛴다.
             status.unreachable.insert(job.folder)
             try? await library.putBack(job)
         } catch {
             // 프로세스가 죽었거나 너무 오래 걸렸다. 이미지 탓이면 횟수를 센 채로 두고 다시 해 본다.
-            guard await !reader.isWorking() else { return }
-            status.trouble = .reader
-            try? await library.putBack(job)
+            if await !reader.isWorking() { await stop(at: job) }
         }
+    }
+
+    /// 글자 읽기가 아예 안 된다. 이미지마다 포기로 적지 않고 멈춘다.
+    private func stop(at job: Library.Job) async {
+        status.trouble = .reader
+        try? await library.putBack(job)
     }
 
     private static func isThere(_ url: URL) -> Bool {

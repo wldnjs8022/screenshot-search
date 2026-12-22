@@ -23,7 +23,8 @@ public enum CloudFile {
 }
 
 /// 글자 읽기 전용 프로세스와 나누는 말. 한 줄에 JSON 하나씩, 파이프로만 주고받는다.
-private struct Request: Codable { var path: String }
+/// `path`가 없으면 글자 읽기가 되는지만 묻는 것이다.
+private struct Request: Codable { var path: String? }
 private struct Answer: Codable { var reading: Reading?; var problem: TextReader.Failure? }
 
 /// 글자 읽기 전용 프로세스 쪽. 요청이 끊기면 끝난다.
@@ -45,11 +46,13 @@ public enum WorkerProcess {
                 var answer = Answer()
                 do {
                     let request = try JSONDecoder().decode(Request.self, from: Data(line.utf8))
-                    answer.reading = try TextReader.read(URL(filePath: request.path)) {
-                        // 빈 줄은 아직 읽는 중이라는 뜻이다.
-                        alarm(longest)
-                        try? output.write(contentsOf: Data("\n".utf8))
-                    }
+                    answer.reading = try request.path.map { path in
+                        try TextReader.read(URL(filePath: path)) {
+                            // 빈 줄은 아직 읽는 중이라는 뜻이다.
+                            alarm(longest)
+                            try? output.write(contentsOf: Data("\n".utf8))
+                        }
+                    } ?? TextReader.readBlank()
                 } catch {
                     answer.problem = error as? TextReader.Failure ?? .couldNotRecognize
                 }
@@ -90,9 +93,11 @@ public final class Worker: ImageReader, @unchecked Sendable {
 
     deinit { process?.terminate() }
 
-    public func read(_ url: URL) async throws -> Reading {
+    public func read(_ url: URL) async throws -> Reading { try await send(Request(path: url.path(percentEncoded: false))) }
+
+    private func send(_ request: Request) async throws -> Reading {
         try await withCheckedThrowingContinuation { continuation in
-            queue.async { continuation.resume(with: Result { try self.ask(Request(path: url.path(percentEncoded: false))) }) }
+            queue.async { continuation.resume(with: Result { try self.ask(request) }) }
         }
     }
 
@@ -102,11 +107,7 @@ public final class Worker: ImageReader, @unchecked Sendable {
         }
     }
 
-    public func isWorking() async -> Bool {
-        do { _ = try await read(URL(filePath: "/dev/null")); return true }
-        catch Failure.unreadable { return true }
-        catch { return false }
-    }
+    public func isWorking() async -> Bool { (try? await send(Request())) != nil }
 
     private func ask(_ request: Request) throws -> Reading {
         if process?.isRunning != true { try start() }

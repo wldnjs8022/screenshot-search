@@ -6,9 +6,10 @@ import Testing
 private actor FakeReader: ImageReader {
     private(set) var read: [String] = []
     private(set) var rests = 0
-    private var broken = false
-    func setBroken(_ broken: Bool) { self.broken = broken }
-    func isWorking() -> Bool { !broken }
+    /// 어느 이미지를 읽어도 나는 오류.
+    private var trouble: Worker.Failure?
+    func setTrouble(_ trouble: Worker.Failure?) { self.trouble = trouble }
+    func isWorking() -> Bool { trouble == nil }
     private let delay: Duration
     private var accident: (number: Int, happen: @Sendable () -> Void)?
     init(delay: Duration = .zero) { self.delay = delay }
@@ -22,8 +23,8 @@ private actor FakeReader: ImageReader {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw Worker.Failure.unreadable(.notAnImage) }
         if text == "죽음" { throw Worker.Failure.crashed }
         if text == "깨짐" { throw Worker.Failure.unreadable(.notAnImage) }
-        if text == "권한 없음" { throw Worker.Failure.notPermitted }
-        if broken { throw Worker.Failure.crashed }
+        if text == "못 읽음" { throw Worker.Failure.unreadable(.couldNotRecognize) }
+        if let trouble { throw trouble }
         return Reading(width: 1, height: 1, lines: [TextLine(text: text, box: Box(x: 0, y: 0, width: 1, height: 1))])
     }
     func rest() { rests += 1 }
@@ -248,22 +249,22 @@ private struct Setup {
     }
 
     /// 이미지 탓이 아니면 포기로 적지 않는다. 적으면 권한을 다시 주거나 앱을 고쳐도 읽지 않는다.
-    @Test(arguments: [true, false]) func doesNotBlameTheImage(_ permission: Bool) async throws {
+    @Test(arguments: [.notPermitted, .crashed, .unreadable(.couldNotRecognize)] as [Worker.Failure]) func doesNotBlameTheImage(_ trouble: Worker.Failure) async throws {
         let setup = try await Setup()
-        for number in 0..<5 { try setup.write("\(number).png", permission ? "권한 없음" : "보통 글자") }
-        await setup.reader.setBroken(!permission)
+        for number in 0..<5 { try setup.write("\(number).png", "보통 글자") }
+        await setup.reader.setTrouble(trouble)
         for _ in 0..<4 { await setup.index() }
         var counts = try await setup.library.counts()
         #expect(counts.waiting == 5 && counts.failed == 0)
         #expect(await setup.reader.read.count == 4, "한 번 훑을 때마다 한 장만 해 보고 멈춘다")
         let status = await setup.status()
-        #expect(permission ? status.unreachable.count == 1 : status.trouble == .reader)
+        #expect(trouble == .notPermitted ? status.unreachable.count == 1 : status.trouble == .reader)
 
-        await setup.reader.setBroken(false)
-        for number in 0..<5 { try setup.write("\(number).png", "이제 된다") }
+        await setup.reader.setTrouble(nil)
+        try setup.write("0.png", "못 읽음")
         await setup.index()
         counts = try await setup.library.counts()
-        #expect(counts.read == 5)
+        #expect(counts.read == 4 && counts.failed == 1, "글자 읽기가 되는데도 못 읽는 것은 그 이미지 탓이다")
     }
 
     @Test func restsWhenThereIsNothingToRead() async throws {

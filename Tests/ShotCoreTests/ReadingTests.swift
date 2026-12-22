@@ -171,7 +171,8 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
     }
 
     @Test func tellsABrokenReaderFromABadImage() async throws {
-        #expect(await shell(#"while read line; do echo '{"problem":"notAnImage"}'; done"#).isWorking())
+        #expect(await shell("read line; echo '\(answer)'").isWorking())
+        #expect(await !shell(#"while read line; do echo '{"problem":"couldNotRecognize"}'; done"#).isWorking())
         #expect(await !shell("exit 1").isWorking())
         #expect(await !Worker(executable: URL(filePath: "/없는/파일")).isWorking())
     }

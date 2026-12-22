@@ -39,6 +39,14 @@ public enum TextReader {
         return Reading(width: image.width, height: image.height, lines: merge(pieces))
     }
 
+    /// 빈 그림을 읽어 본다. 이것도 안 되면 이미지 탓이 아니라 Vision이 일을 못 하는 것이다.
+    static func readBlank() throws -> Reading {
+        let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        guard let blank = context?.makeImage() else { throw Failure.outOfMemory }
+        return Reading(width: 64, height: 64, lines: try recognize(blank))
+    }
+
     /// 이미지와, 화면 1포인트가 몇 픽셀인지.
     private static func load(_ url: URL) throws -> (CGImage, scale: Double) {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
