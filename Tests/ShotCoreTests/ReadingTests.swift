@@ -149,6 +149,19 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
         await #expect(throws: Worker.Failure.tookTooLong) { try await shell("read line; exec sleep 30", timeout: 0.3).read(URL(filePath: "/a.png")) }
     }
 
+    /// 디스크가 대답하지 않으면 프로세스는 SIGKILL로도 끝나지 않고 파이프도 닫히지 않는다. 여기서는 손자 프로세스가 파이프를 쥐고 있게 한다.
+    @Test func doesNotWaitForAProcessThatCannotDie() async throws {
+        let start = ContinuousClock.now
+        await #expect(throws: Worker.Failure.tookTooLong) { try await shell("read line; sleep 6; echo", timeout: 0.3).read(URL(filePath: "/a.png")) }
+        #expect(ContinuousClock.now - start < .seconds(3))
+    }
+
+    /// 큰 이미지는 오래 걸려도, 조각을 읽을 때마다 소식이 오면 기다린다.
+    @Test func waitsAsLongAsThereIsNews() async throws {
+        let worker = shell("read line; for i in 1 2 3 4 5 6 7 8; do sleep 0.1; echo; done; echo '\(answer)'", timeout: 0.5)
+        #expect(try await worker.read(URL(filePath: "/a.png")).height == 2)
+    }
+
     /// 쉬는 동안 죽은 프로세스에 쓰더라도 앱은 끝나지 않는다.
     @Test func survivesAProcessThatDiedWhileIdle() async throws {
         let worker = shell("read line; echo '\(answer)'")

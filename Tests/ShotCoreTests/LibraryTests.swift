@@ -143,6 +143,17 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
         _ = try await library.search(query)
     }
 
+    /// ½은 "1 2"로 풀린다. 그런 글자로 끝나는 화면이 하나만 있어도 앱이 죽던 적이 있다.
+    @Test(arguments: ["우유 ½", "½", "a ½", "½½", "1½ cup", "3 ¾", "a ℅", "①", "㈜", "5 ㎏"]) func charactersThatUnfoldStayInside(_ text: String) async throws {
+        let (library, _) = try await makeLibrary([text])
+        for query in ["1", "2", "12", "1 2", "½", "a 1 2", "우유 1 2", "3 4", "a 1", "c o", "주", "5 kg", "cup"] {
+            for result in try await library.search(query).results {
+                for mark in result.highlights { #expect(!result.shot.lines[mark.line].text[mark.range].isEmpty) }
+            }
+        }
+        #expect(try await !library.search(text).results.isEmpty)
+    }
+
     @Test func marksWhatMatched() async throws {
         let (library, _) = try await makeLibrary(["오전 10시에 위내\n시경 검사\n요금 표를 보세요"])
         func marked(_ query: String) async throws -> [String] {

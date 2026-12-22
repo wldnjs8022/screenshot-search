@@ -24,7 +24,8 @@ struct SearchText {
             if Self.isWordScalar(scalar) {
                 if gap, let last = scalars.last {
                     // 빈칸의 위치를 다음 글자의 위치로 적으면 둘이 한 글자에서 나온 것처럼 보인다. 실제로 떨어진 곳을 적는다.
-                    if !Hangul.isHangul(last), !Hangul.isHangul(scalar) { append(" ", from: origin[origin.count - 1] + 1) }
+                    // ½은 한 글자가 "1 2"로 풀린다. 그 자리를 넘으면 글의 끝을 벗어날 수 있다.
+                    if !Hangul.isHangul(last), !Hangul.isHangul(scalar) { append(" ", from: min(origin[origin.count - 1] + 1, folded.origin[index])) }
                 }
                 gap = false
                 append(scalar, from: folded.origin[index])

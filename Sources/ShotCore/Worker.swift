@@ -30,7 +30,7 @@ private struct Answer: Codable { var reading: Reading?; var problem: TextReader.
 public enum WorkerProcess {
     /// 이 인자로 실행하면 글자 읽기 전용 프로세스가 된다.
     public static let argument = "ocr-worker"
-    /// 앱이 먼저 사라졌는데 이미지에서 멈춰 있으면, 이만큼 뒤에 스스로 끝낸다. 앱이 기다리는 시간보다 길다.
+    /// 앱이 먼저 사라졌는데 이미지에서 멈춰 있으면, 이만큼 뒤에 스스로 끝낸다. 앱이 소식을 기다리는 시간보다 길다.
     private static let longest: UInt32 = 90
 
     public static func run() -> Never {
@@ -45,7 +45,11 @@ public enum WorkerProcess {
                 var answer = Answer()
                 do {
                     let request = try JSONDecoder().decode(Request.self, from: Data(line.utf8))
-                    answer.reading = try TextReader.read(URL(filePath: request.path))
+                    answer.reading = try TextReader.read(URL(filePath: request.path)) {
+                        // 빈 줄은 아직 읽는 중이라는 뜻이다.
+                        alarm(longest)
+                        try? output.write(contentsOf: Data("\n".utf8))
+                    }
                 } catch {
                     answer.problem = error as? TextReader.Failure ?? .couldNotRecognize
                 }
@@ -106,20 +110,17 @@ public final class Worker: ImageReader, @unchecked Sendable {
 
     private func ask(_ request: Request) throws -> Reading {
         if process?.isRunning != true { try start() }
-        guard let process, let input, let output else { throw Failure.crashed }
-
-        let deadline = Deadline(process.processIdentifier, after: timeout)
-        defer { deadline.cancel() }
+        guard let input, let output else { throw Failure.crashed }
         do {
             try input.write(contentsOf: try JSONEncoder().encode(request) + Data("\n".utf8))
             let answer = try JSONDecoder().decode(Answer.self, from: try nextLine(from: output))
             if let reading = answer.reading { return reading }
             throw answer.problem == .notPermitted ? Failure.notPermitted : .unreadable(answer.problem ?? .couldNotRecognize)
-        } catch let failure as Failure where failure != .crashed {
+        } catch let failure as Failure where failure != .crashed && failure != .tookTooLong {
             throw failure
         } catch {
             stop()
-            throw deadline.passed ? Failure.tookTooLong : .crashed
+            throw error as? Failure ?? .crashed
         }
     }
 
@@ -152,38 +153,25 @@ public final class Worker: ImageReader, @unchecked Sendable {
         self.process = nil; input = nil; output = nil
     }
 
+    /// `timeout`초 동안 아무 소식이 없으면 그만 기다린다. 디스크가 대답하지 않으면 SIGKILL로도 프로세스가 끝나지 않으므로,
+    /// 끝나기를 기다리지 않고 파이프만 본다.
     private func nextLine(from output: FileHandle) throws -> Data {
         var chunk = [UInt8](repeating: 0, count: 65_536)
         while true {
             if let end = received.firstIndex(of: 0x0A) {
-                let line = received[..<end]
+                let line = Data(received[..<end])
                 received = Data(received[(end + 1)...])
-                return Data(line)
+                if line.isEmpty { continue }
+                return line
             }
+            var news = pollfd(fd: output.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&news, 1, Int32(timeout * 1_000))
+            if ready < 0, errno == EINTR { continue }
+            guard ready > 0 else { throw Failure.tookTooLong }
             let count = Darwin.read(output.fileDescriptor, &chunk, chunk.count)
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { throw Failure.crashed }
             received.append(contentsOf: chunk[..<count])
         }
-    }
-
-    /// 정한 시간이 지나면 프로세스를 끝낸다.
-    private final class Deadline: @unchecked Sendable {
-        private let lock = NSLock()
-        private var isOver = false
-        private var didPass = false
-
-        init(_ process: pid_t, after seconds: TimeInterval) {
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [weak self] in
-                self?.lock.withLock {
-                    guard self?.isOver == false else { return }
-                    self?.didPass = true
-                    kill(process, SIGKILL)
-                }
-            }
-        }
-
-        func cancel() { lock.withLock { isOver = true } }
-        var passed: Bool { lock.withLock { didPass } }
     }
 }

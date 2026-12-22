@@ -15,7 +15,8 @@ public enum TextReader {
 
     private static let maximumPixels = 200_000_000
 
-    public static func read(_ url: URL) throws -> Reading {
+    /// 큰 이미지는 여러 조각으로 읽는다. `progress`는 한 조각을 마칠 때마다 부른다.
+    public static func read(_ url: URL, progress: () -> Void = {}) throws -> Reading {
         let file = open(url.path(percentEncoded: false), O_RDONLY)
         guard file >= 0 else { throw errno == EPERM ? Failure.notPermitted : .notAnImage }
         close(file)
@@ -26,6 +27,7 @@ public enum TextReader {
         for rows in cuts(image.height, side: side, overlap: overlap) {
             for columns in cuts(image.width, side: side, overlap: overlap) {
                 let lines = try recognize(copy(image, columns: columns, rows: rows))
+                progress()
                 pieces.append(lines.map { line in
                     var line = line
                     line.box.x += Double(columns.lowerBound)
