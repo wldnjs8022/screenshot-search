@@ -10,12 +10,16 @@ private actor FakeReader: ImageReader {
     func setBroken(_ broken: Bool) { self.broken = broken }
     func isWorking() -> Bool { !broken }
     private let delay: Duration
+    private var accident: (number: Int, happen: @Sendable () -> Void)?
     init(delay: Duration = .zero) { self.delay = delay }
+    /// `number`번째 이미지를 읽기 직전에 일어날 일.
+    func before(_ number: Int, _ happen: @escaping @Sendable () -> Void) { accident = (number, happen) }
 
     func read(_ url: URL) async throws -> Reading {
         read.append(url.lastPathComponent)
         if delay > .zero { try await Task.sleep(for: delay) }
-        let text = try String(contentsOf: url, encoding: .utf8)
+        if let accident, accident.number == read.count { accident.happen() }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw Worker.Failure.unreadable(.notAnImage) }
         if text == "죽음" { throw Worker.Failure.crashed }
         if text == "깨짐" { throw Worker.Failure.unreadable(.notAnImage) }
         if text == "권한 없음" { throw Worker.Failure.notPermitted }
@@ -153,12 +157,58 @@ private struct Setup {
         #expect(await setup.reader.read.count == 1)
     }
 
-    /// 읽을 권한이 없는 폴더. 비었다고 보면 색인이 모두 지워진다.
-    @Test func keepsTextWhenTheFolderMayNotBeRead() async throws {
+    /// 읽는 도중에 외장 디스크를 뺀 경우. 남은 이미지를 포기로 적으면 다시 꽂아도 읽지 않는다.
+    @Test func waitsWhenTheFolderDisappearsWhileReading() async throws {
+        let setup = try await Setup(), place = setup.folder.url
+        let away = place.deletingLastPathComponent().appending(path: "away-\(UUID().uuidString)")
+        for number in 0..<6 { try setup.write("\(number).png", "글자 \(number)") }
+        await setup.reader.before(3) { try? FileManager.default.moveItem(at: place, to: away) }
+        await setup.index()
+        var counts = try await setup.library.counts()
+        #expect(counts.read == 2 && counts.waiting == 4 && counts.failed == 0)
+        #expect(await setup.status().unreachable.count == 1)
+        try FileManager.default.moveItem(at: away, to: place)
+        await setup.index()
+        counts = try await setup.library.counts()
+        #expect(counts.read == 6)
+    }
+
+    /// 앱을 켠 뒤에 꽂은 외장 디스크. 상위 폴더까지 없던 곳은 생겨도 신호가 오지 않는다.
+    @Test func watchesAFolderThatAppearsLater() async throws {
+        let setup = try await Setup(), files = FileManager.default
+        let folder = setup.folder.file("디스크/사진/스크린샷")
+        try await setup.library.addFolder(folder, includingEveryImage: true)
+        try await setup.indexer.watch()
+        await setup.indexer.waitUntilDone()
+        #expect(await setup.status().unreachable.count == 1)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("요금 안내".utf8).write(to: folder.appending(path: "a.png"))
+        try await setup.indexer.watch()
+        #expect(try await setup.wait { try await setup.names("요금") == ["a.png"] })
+        try Data("배송 조회".utf8).write(to: folder.appending(path: "b.png"))
+        #expect(try await setup.wait { try await setup.names("배송") == ["b.png"] }, "이제는 신호가 온다")
+        #expect(await setup.status().unreachable.isEmpty)
+    }
+
+    @Test func tellsWhenOnlyANameChanged() async throws {
         let setup = try await Setup()
         try setup.write("a.png", "요금 안내")
         await setup.index()
-        #expect(chmod(setup.folder.url.path, 0o000) == 0)
+        let before = await setup.status()
+        await setup.index()
+        #expect(await setup.status().changes == before.changes, "바뀐 것이 없으면 알리지 않는다")
+        try FileManager.default.moveItem(at: setup.folder.file("a.png"), to: setup.folder.file("b.png"))
+        await setup.index()
+        let after = await setup.status()
+        #expect(after.changes > before.changes && after.counts == before.counts)
+    }
+
+    /// 읽을 권한이 없는 폴더. 비었다고 보면 색인이 모두 지워진다. 목록은 보이는데 파일은 볼 수 없는 권한(0o600)도 있다.
+    @Test(arguments: [0o000, 0o600]) func keepsTextWhenTheFolderMayNotBeRead(_ permission: Int) async throws {
+        let setup = try await Setup()
+        try setup.write("a.png", "요금 안내")
+        await setup.index()
+        #expect(chmod(setup.folder.url.path, mode_t(permission)) == 0)
         await setup.index()
         chmod(setup.folder.url.path, 0o700)
         #expect(try await setup.names("요금") == ["a.png"])

@@ -26,7 +26,7 @@ public struct FolderScanner {
     }
 
     private static func images(in folder: String) throws -> [FileStamp] {
-        try FileManager.default.contentsOfDirectory(atPath: folder).compactMap { name in
+        let images: [FileStamp] = try FileManager.default.contentsOfDirectory(atPath: folder).compactMap { name in
             guard !name.hasPrefix("."), extensions.contains((name as NSString).pathExtension.lowercased()) else { return nil }
             var info = stat()
             guard lstat((folder as NSString).appendingPathComponent(name), &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else { return nil }
@@ -36,6 +36,9 @@ public struct FolderScanner {
                              taken: created > 0 ? min(created, modified) : modified,
                              isOnlyInCloud: info.st_flags & UInt32(SF_DATALESS) != 0)
         }
+        // 훑는 도중에 디스크를 빼면 남은 파일이 모두 없어진 것처럼 보인다.
+        guard access(folder, X_OK) == 0 else { throw CocoaError(.fileReadUnknown) }
+        return images
     }
 
     private mutating func isScreenshot(_ stamp: FileStamp, at path: String) -> Bool {

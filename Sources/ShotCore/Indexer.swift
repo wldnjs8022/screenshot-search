@@ -12,6 +12,8 @@ public actor Indexer {
 
     public struct Status: Sendable, Equatable {
         public var counts = LibraryCounts()
+        /// 검색 결과가 달라질 만한 일이 있을 때마다 늘어난다. 이름만 바뀌면 장수는 그대로라서 따로 센다.
+        public var changes = 0
         public var isReading = false
         /// 지금 열 수 없는 폴더. 외장 디스크가 빠졌거나 권한이 없을 때다. 전에 읽은 글자는 그대로 둔다.
         public var unreachable: Set<Int64> = []
@@ -41,10 +43,11 @@ public actor Indexer {
         (updates, report) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
-    /// 폴더 목록이 바뀌었을 때도 다시 부른다.
+    /// 폴더 목록이 바뀌었을 때, 그리고 창을 열거나 디스크를 꽂았을 때처럼 신호 없이 바뀐 것이 있을 만할 때 부른다.
     public func watch() async throws {
         let folders = try await library.folders()
-        watchers = watchers.filter { id, _ in folders.contains { $0.id == id } }
+        // 없는 폴더에 걸어 둔 감시는 나중에 폴더가 생겨도 조용할 수 있어서 다시 건다.
+        watchers = watchers.filter { id, _ in folders.contains { $0.id == id } && !status.unreachable.contains(id) }
         for folder in folders where watchers[folder.id] == nil {
             watchers[folder.id] = FolderWatcher(path: folder.path) { [weak self] in Task { await self?.scan() } }
         }
@@ -73,6 +76,7 @@ public actor Indexer {
             if let job = await nextJob() {
                 status.isReading = true
                 await read(job)
+                status.changes += 1
                 await publish()
             } else if !needsScan {
                 break
@@ -94,7 +98,7 @@ public actor Indexer {
         do {
             for folder in try await library.folders() {
                 guard let files = try? scanner.scan(folder) else { status.unreachable.insert(folder.id); continue }
-                try await library.reconcile(folder: folder.id, with: files)
+                if try await library.reconcile(folder: folder.id, with: files) { status.changes += 1 }
             }
         } catch {
             status.trouble = .library(error.localizedDescription)
@@ -123,7 +127,11 @@ public actor Indexer {
                 try? await library.putBack(job)
             }
         } catch Worker.Failure.unreadable {
-            try? await library.giveUp(on: job)
+            if Self.isThere(job.url) { try? await library.giveUp(on: job) } else {
+                // 읽는 사이에 디스크를 뺐거나 파일을 옮겼다. 포기로 적으면 다시 꽂아도 읽지 않는다. 폴더부터 다시 본다.
+                try? await library.putBack(job)
+                needsScan = true
+            }
         } catch Worker.Failure.notPermitted {
             // 이미지마다 포기로 적으면 권한을 다시 줘도 읽지 않게 된다. 이 폴더만 건너뛴다.
             status.unreachable.insert(job.folder)
@@ -134,6 +142,10 @@ public actor Indexer {
             status.trouble = .reader
             try? await library.putBack(job)
         }
+    }
+
+    private static func isThere(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) && !CloudFile.isAt(url)
     }
 
     private func publish() async {

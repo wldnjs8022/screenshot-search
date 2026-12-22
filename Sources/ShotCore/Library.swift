@@ -107,6 +107,8 @@ public actor Library {
             }
         }
         try database.run("UPDATE shot SET state = 0, attempts = 0 WHERE state = 1 AND recipe < ?1", .integer(Int64(recipe)))
+        // 디스크가 꽉 찼을 때처럼 잠깐 생긴 문제로 포기했을 수 있다. 앱을 켤 때 한 번씩만 다시 해 본다.
+        try database.run("UPDATE shot SET state = 0, attempts = ?1 WHERE state = 2", .integer(Int64(maximumAttempts - 1)))
     }
 
     // MARK: 폴더

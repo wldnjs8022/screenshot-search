@@ -169,21 +169,27 @@ import SwiftUI
         }
         check("창이 떠 있을 때 찍은 것이 목록에 들어온다", wait { model.results.count == 1 })
         check("다 읽으면 글자도 보인다", wait { model.results.first?.shot.lines.isEmpty == false })
+        check("파일 이름을 바꾸면 새 이름을 안다", wait { model.results.first?.shot.url.lastPathComponent == "새 이름.png" })
     }
 
     private static func takeScreenshot(_ library: Library, _ model: SearchModel) async throws {
         let folder = try await library.addFolder(URL(filePath: "/Users/Shared/스크린샷", directoryHint: .isDirectory))
-        try await library.reconcile(folder: folder.id, with: [FileStamp(path: "a.png", file: 1, size: 1, modified: 1, taken: 1)])
-        try await report(library, to: model)
+        func reconcile(_ name: String) async throws { try await library.reconcile(folder: folder.id, with: [FileStamp(path: name, file: 1, size: 1, modified: 1, taken: 1)]) }
+        try await reconcile("a.png")
+        try await report(library, to: model, changes: 1)
         try await Task.sleep(for: .milliseconds(300))
         guard let job = try await library.nextJob() else { return }
         try await library.save(Reading(width: 10, height: 10, lines: [TextLine(text: "방금 찍은 것", box: Box(x: 0, y: 0, width: 9, height: 9))]), for: job)
-        try await report(library, to: model)
+        try await report(library, to: model, changes: 2)
+        try await Task.sleep(for: .milliseconds(1_500))
+        try await reconcile("새 이름.png")
+        try await report(library, to: model, changes: 3)
     }
 
-    private static func report(_ library: Library, to model: SearchModel) async throws {
+    private static func report(_ library: Library, to model: SearchModel, changes: Int) async throws {
         var status = Indexer.Status()
         status.counts = try await library.counts()
+        status.changes = changes
         model.update(status)
     }
 

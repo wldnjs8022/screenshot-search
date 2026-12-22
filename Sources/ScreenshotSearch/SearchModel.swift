@@ -17,6 +17,7 @@ import ShotCore
     private(set) var status = Indexer.Status()
     let images = ImageStore()
 
+    @ObservationIgnored var opened: () -> Void = {}
     @ObservationIgnored var close: () -> Void = {}
     @ObservationIgnored var showSettings: () -> Void = {}
     @ObservationIgnored var copied: () -> Void = {}
@@ -95,7 +96,7 @@ import ShotCore
 
     /// 새 이미지를 읽었을 때 부른다. 창이 떠 있으면 결과도 새로 고친다. 자주 불려도 1초에 한 번만 하되, 마지막 소식은 놓치지 않는다.
     func update(_ status: Indexer.Status) {
-        if status.counts != self.status.counts { isOutdated = true }
+        if status.changes != self.status.changes || status.counts != self.status.counts { isOutdated = true }
         self.status = status
         guard refreshing == nil else { return }
         refreshing = Task {

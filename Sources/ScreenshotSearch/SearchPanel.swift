@@ -41,6 +41,7 @@ final class SearchPanel: NSPanel, NSWindowDelegate {
         }
         model.isVisible = true
         model.restart()
+        model.opened()
         makeKeyAndOrderFront(nil)
         if let field = contentView?.firstTextField {
             makeFirstResponder(field)

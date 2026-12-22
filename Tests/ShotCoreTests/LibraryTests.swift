@@ -225,6 +225,22 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
         #expect(try await library.nextJob() != nil)
     }
 
+    /// 디스크가 꽉 찼을 때처럼 잠깐 생긴 문제로 포기한 이미지는 앱을 다시 켜면 읽힌다. 정말 깨진 이미지에 매달리지는 않는다.
+    @Test func openingAgainTriesOnceMore() async throws {
+        let place = try TemporaryFolder(), file = place.file("library.sqlite")
+        var library = try Library(at: file)
+        let folder = try await library.addFolder(URL(filePath: "/가짜")).id
+        try await library.reconcile(folder: folder, with: [stamp("a.png", file: 1), stamp("b.png", file: 2)])
+        while let job = try await library.nextJob() { try await library.giveUp(on: job) }
+        library = try Library(at: file)
+        let first = try #require(try await library.nextJob()), second = try #require(try await library.nextJob())
+        #expect(first != second)
+        try await library.save(reading("요금 안내"), for: first)
+        #expect(try await library.nextJob() == nil)
+        let counts = try await library.counts()
+        #expect(counts.read == 1 && counts.failed == 1)
+    }
+
     @Test func lateResultForAChangedFileIsDropped() async throws {
         let library = try Library(at: nil)
         let folder = try await library.addFolder(URL(filePath: "/가짜")).id
