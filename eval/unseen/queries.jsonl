@@ -1,0 +1,88 @@
+{"id": "u-001", "text": "스케일링", "type": "exact", "relevant": ["new-103"], "borderline": [], "target": "new-103", "intended": "스케일링", "how": "그대로"}
+{"id": "u-002", "text": "복약 안내", "type": "exact", "relevant": ["new-104"], "borderline": [], "target": "new-104", "intended": "복약 안내", "how": "그대로"}
+{"id": "u-003", "text": "월말평가", "type": "exact", "relevant": ["new-106"], "borderline": [], "target": "new-106", "intended": "월말평가", "how": "그대로"}
+{"id": "u-004", "text": "이체확인증", "type": "exact", "relevant": ["new-107"], "borderline": [], "target": "new-107", "intended": "이체확인증", "how": "그대로"}
+{"id": "u-005", "text": "운송장번호", "type": "exact", "relevant": ["new-112", "img-016", "img-036"], "borderline": [], "target": "new-112", "intended": "운송장번호", "how": "그대로"}
+{"id": "u-006", "text": "불꽃언니닭갈비", "type": "exact", "relevant": ["new-113"], "borderline": [], "target": "new-113", "intended": "불꽃언니닭갈비", "how": "그대로"}
+{"id": "u-007", "text": "침대가드", "type": "exact", "relevant": ["new-115"], "borderline": [], "target": "new-115", "intended": "침대가드", "how": "그대로"}
+{"id": "u-008", "text": "바람길고속 137열차", "type": "exact", "relevant": ["new-116"], "borderline": [], "target": "new-116", "intended": "바람길고속 137열차", "how": "그대로"}
+{"id": "u-009", "text": "평균 심박수", "type": "exact", "relevant": ["new-119"], "borderline": [], "target": "new-119", "intended": "평균 심박수", "how": "그대로"}
+{"id": "u-010", "text": "유아 원목 책상", "type": "exact", "relevant": ["new-120"], "borderline": [], "target": "new-120", "intended": "유아 원목 책상", "how": "그대로"}
+{"id": "u-011", "text": "양말", "type": "partial", "relevant": ["new-110"], "borderline": [], "target": "new-110", "intended": "수면양말", "how": "앞의 '수면'을 빼고 뒷부분만 기억함"}
+{"id": "u-012", "text": "정형외과", "type": "partial", "relevant": ["new-108"], "borderline": [], "target": "new-108", "intended": "푸른결정형외과의원", "how": "병원 이름은 잊고 가운데의 진료 과목만 기억함"}
+{"id": "u-013", "text": "명세서", "type": "partial", "relevant": ["new-109"], "borderline": [], "target": "new-109", "intended": "이용대금 명세서", "how": "앞의 '이용대금'을 빼고 뒷말만 기억함"}
+{"id": "u-014", "text": "앞다리", "type": "partial", "relevant": ["new-118", "img-052"], "borderline": [], "target": "new-118", "intended": "앞다리살", "how": "끝의 '살'을 빼고 앞부분만 침"}
+{"id": "u-015", "text": "생신", "type": "partial", "relevant": ["new-102"], "borderline": [], "target": "new-102", "intended": "아빠 생신", "how": "앞의 '아빠'를 빼고 뒷말만 기억함"}
+{"id": "u-016", "text": "교환배송비", "type": "partial", "relevant": ["new-111"], "borderline": [], "target": "new-111", "intended": "교환 배송비", "how": "화면에서 띄어 쓴 말을 붙여 씀"}
+{"id": "u-017", "text": "브레이크 타임", "type": "partial", "relevant": ["new-117"], "borderline": [], "target": "new-117", "intended": "브레이크타임", "how": "화면에서 붙여 쓴 말을 띄어 씀"}
+{"id": "u-018", "text": "크리스마스케이크", "type": "partial", "relevant": ["new-114"], "borderline": [], "target": "new-114", "intended": "크리스마스 케이크", "how": "화면에서 띄어 쓴 말을 붙여 씀"}
+{"id": "u-019", "text": "마케팅 2팀", "type": "partial", "relevant": ["new-101"], "borderline": [], "target": "new-101", "intended": "마케팅2팀", "how": "화면에서 붙여 쓴 말을 띄어 씀"}
+{"id": "u-020", "text": "준비물안내", "type": "partial", "relevant": ["new-105"], "borderline": [], "target": "new-105", "intended": "준비물 안내", "how": "화면에서 띄어 쓴 말을 붙여 씀"}
+{"id": "u-021", "text": "스켈링", "type": "typo", "relevant": ["new-103"], "borderline": [], "target": "new-103", "intended": "스케일링", "how": "맞춤법을 잘못 알고 소리 나는 대로 줄여 씀"}
+{"id": "u-022", "text": "결재 금액", "type": "typo", "relevant": ["new-110", "new-115", "new-219", "img-001"], "borderline": [], "target": "new-115", "intended": "결제 금액", "how": "맞춤법을 잘못 앎. '결제'를 '결재'로 씀"}
+{"id": "u-023", "text": "국밪", "type": "typo", "relevant": ["new-101"], "borderline": [], "target": "new-101", "intended": "국밥", "how": "마지막 받침 ㅂ 대신 바로 옆 글쇠 ㅈ을 누름"}
+{"id": "u-024", "text": "돼지거기 김치찜", "type": "typo", "relevant": ["new-118"], "borderline": [], "target": "new-118", "intended": "돼지고기 김치찜", "how": "'고'의 ㅗ 대신 바로 옆 글쇠 ㅓ를 누름"}
+{"id": "u-025", "text": "기칭먁", "type": "typo", "relevant": ["new-104"], "borderline": [], "target": "new-104", "intended": "기침약", "how": "'침'의 받침 ㅁ과 '약'의 첫소리 ㅇ을 누르는 순서가 뒤바뀜"}
+{"id": "u-026", "text": "작압", "type": "typo", "relevant": ["new-119", "new-314"], "borderline": [], "target": "new-119", "intended": "장갑", "how": "'장'의 받침 ㅇ과 '갑'의 첫소리 ㄱ을 누르는 순서가 뒤바뀜"}
+{"id": "u-027", "text": "보험금 처구", "type": "typo", "relevant": ["new-108"], "borderline": [], "target": "new-108", "intended": "보험금 청구", "how": "'청'의 받침 ㅇ 글쇠를 빠뜨림"}
+{"id": "u-028", "text": "승ㅊ차권", "type": "typo", "relevant": ["new-116", "img-041"], "borderline": [], "target": "new-116", "intended": "승차권", "how": "'차'의 ㅊ 글쇠를 한 번 더 누름"}
+{"id": "u-029", "text": "znvhsgka", "type": "typo", "relevant": ["new-114"], "borderline": [], "target": "new-114", "intended": "쿠폰함", "how": "한/영 전환을 잊고 영문 상태로 침"}
+{"id": "u-030", "text": "이웃장ㅌ", "type": "typo", "relevant": ["new-120"], "borderline": [], "target": "new-120", "intended": "이웃장터", "how": "아직 다 치지 않아 마지막 글자 '터'가 ㅌ까지만 들어감"}
+{"id": "u-031", "text": "OutOfMemoryError", "type": "exact", "relevant": ["new-202"], "borderline": [], "target": "new-202", "intended": "OutOfMemoryError", "how": "그대로"}
+{"id": "u-032", "text": "DB connections", "type": "exact", "relevant": ["new-204"], "borderline": [], "target": "new-204", "intended": "DB connections", "how": "그대로"}
+{"id": "u-033", "text": "순환 대기", "type": "exact", "relevant": ["new-211", "img-076"], "borderline": [], "target": "new-211", "intended": "순환 대기", "how": "그대로"}
+{"id": "u-034", "text": "행사 부스", "type": "exact", "relevant": ["new-209"], "borderline": [], "target": "new-209", "intended": "행사 부스", "how": "그대로"}
+{"id": "u-035", "text": "스레드 풀", "type": "exact", "relevant": ["new-213"], "borderline": [], "target": "new-213", "intended": "스레드 풀", "how": "그대로"}
+{"id": "u-036", "text": "키워드 알림", "type": "exact", "relevant": ["new-216"], "borderline": [], "target": "new-216", "intended": "키워드 알림", "how": "그대로"}
+{"id": "u-037", "text": "Export citation", "type": "exact", "relevant": ["new-212"], "borderline": [], "target": "new-212", "intended": "Export citation", "how": "그대로"}
+{"id": "u-038", "text": "달무리식당", "type": "exact", "relevant": ["new-207"], "borderline": [], "target": "new-207", "intended": "달무리식당", "how": "그대로"}
+{"id": "u-039", "text": "일별 매출 집계", "type": "exact", "relevant": ["new-220"], "borderline": [], "target": "new-220", "intended": "일별 매출 집계", "how": "그대로"}
+{"id": "u-040", "text": "Camera-ready deadline", "type": "exact", "relevant": ["new-208"], "borderline": [], "target": "new-208", "intended": "Camera-ready deadline", "how": "그대로"}
+{"id": "u-041", "text": "파이프라인", "type": "partial", "relevant": ["new-210"], "borderline": [], "target": "new-210", "intended": "전체 파이프라인", "how": "앞의 '전체'를 빼고 뒷말만 기억함"}
+{"id": "u-042", "text": "outbox", "type": "partial", "relevant": ["new-203"], "borderline": [], "target": "new-203", "intended": "outbox 테이블", "how": "뒤의 '테이블'을 빼고 앞말만 기억함"}
+{"id": "u-043", "text": "프로모션 배너", "type": "partial", "relevant": ["new-218"], "borderline": [], "target": "new-218", "intended": "봄 프로모션 배너", "how": "앞의 '봄'을 빼고 기억함"}
+{"id": "u-044", "text": "idempotency", "type": "partial", "relevant": ["new-217"], "borderline": [], "target": "new-217", "intended": "idempotency_key", "how": "뒤의 '_key'를 빼고 앞부분만 기억함"}
+{"id": "u-045", "text": "CancelOrder", "type": "partial", "relevant": ["new-201"], "borderline": [], "target": "new-201", "intended": "CancelOrderDto", "how": "뒤의 'Dto'를 빼고 앞부분만 기억함"}
+{"id": "u-046", "text": "커넥션반납", "type": "partial", "relevant": ["new-206"], "borderline": [], "target": "new-206", "intended": "커넥션 반납", "how": "띄어 쓴 말을 붙여 씀"}
+{"id": "u-047", "text": "액션아이템", "type": "partial", "relevant": ["new-205"], "borderline": [], "target": "new-205", "intended": "액션 아이템", "how": "띄어 쓴 말을 붙여 씀"}
+{"id": "u-048", "text": "방해금지 시간", "type": "partial", "relevant": ["new-216"], "borderline": [], "target": "new-216", "intended": "방해 금지 시간", "how": "'방해'와 '금지'를 붙여 씀"}
+{"id": "u-049", "text": "뒤로가기", "type": "partial", "relevant": ["new-219"], "borderline": [], "target": "new-219", "intended": "뒤로 가기", "how": "띄어 쓴 말을 붙여 씀"}
+{"id": "u-050", "text": "재택 근무", "type": "partial", "relevant": ["new-214"], "borderline": [], "target": "new-214", "intended": "재택근무", "how": "붙여 쓴 말을 띄어 씀"}
+{"id": "u-051", "text": "롤벡", "type": "typo", "relevant": ["new-203", "new-206", "img-009"], "borderline": [], "target": "new-206", "intended": "롤백", "how": "맞춤법을 잘못 앎. ㅐ를 ㅔ로 씀"}
+{"id": "u-052", "text": "결재 실패", "type": "typo", "relevant": ["new-205"], "borderline": [], "target": "new-205", "intended": "결제 실패", "how": "맞춤법을 잘못 앎. '결제'를 '결재'로 헷갈림"}
+{"id": "u-053", "text": "장바그니", "type": "typo", "relevant": ["new-110", "new-219", "img-006", "img-075", "img-088"], "borderline": [], "target": "new-219", "intended": "장바구니", "how": "옆 글쇠를 누름. ㅜ 대신 오른쪽의 ㅡ"}
+{"id": "u-054", "text": "프론트엔드 몆넙", "type": "typo", "relevant": ["new-207"], "borderline": [], "target": "new-207", "intended": "프론트엔드 면접", "how": "두 글쇠의 순서가 바뀜. '면접'의 ㄴ과 ㅈ을 거꾸로 누름"}
+{"id": "u-055", "text": "Deadlcoks", "type": "typo", "relevant": ["new-211"], "borderline": [], "target": "new-211", "intended": "Deadlocks", "how": "두 글쇠의 순서가 바뀜. o와 c를 거꾸로 누름"}
+{"id": "u-056", "text": "표저 검사", "type": "typo", "relevant": ["new-213"], "borderline": [], "target": "new-213", "intended": "표절 검사", "how": "글쇠를 빠뜨림. '절'의 받침 ㄹ이 빠짐"}
+{"id": "u-057", "text": "배치 사잉즈", "type": "typo", "relevant": ["new-202"], "borderline": [], "target": "new-202", "intended": "배치 사이즈", "how": "글쇠를 하나 더 누름. '이' 뒤에 ㅇ이 더 들어감"}
+{"id": "u-058", "text": "dlfquf aocnf", "type": "typo", "relevant": ["new-220"], "borderline": [], "target": "new-220", "intended": "일별 매출", "how": "한/영 전환을 잊고 영문 상태로 한글을 침"}
+{"id": "u-059", "text": "ㄲㄷㅊ댜ㅔㅅ", "type": "typo", "relevant": ["new-215"], "borderline": [], "target": "new-215", "intended": "Receipt", "how": "한/영 전환을 잊고 한글 상태로 receipt를 침"}
+{"id": "u-060", "text": "서브워드 임베디", "type": "typo", "relevant": ["new-210"], "borderline": [], "target": "new-210", "intended": "서브워드 임베딩", "how": "아직 다 치지 않음. 마지막 글자의 받침 ㅇ이 덜 들어감"}
+{"id": "u-061", "text": "베이킹소다", "type": "exact", "relevant": ["new-301"], "borderline": [], "target": "new-301", "intended": "베이킹소다", "how": "그대로"}
+{"id": "u-062", "text": "물푸레도서관", "type": "exact", "relevant": ["new-303"], "borderline": [], "target": "new-303", "intended": "물푸레도서관", "how": "그대로"}
+{"id": "u-063", "text": "폐허의 등대", "type": "exact", "relevant": ["new-304"], "borderline": [], "target": "new-304", "intended": "폐허의 등대", "how": "그대로"}
+{"id": "u-064", "text": "세탁소의 마지막 겨울", "type": "exact", "relevant": ["new-306"], "borderline": [], "target": "new-306", "intended": "세탁소의 마지막 겨울", "how": "그대로"}
+{"id": "u-065", "text": "부치지 못한 편지", "type": "exact", "relevant": ["new-308"], "borderline": [], "target": "new-308", "intended": "부치지 못한 편지", "how": "그대로"}
+{"id": "u-066", "text": "막차가 떠난 뒤", "type": "exact", "relevant": ["new-309"], "borderline": [], "target": "new-309", "intended": "막차가 떠난 뒤", "how": "그대로"}
+{"id": "u-067", "text": "전세대출", "type": "exact", "relevant": ["new-311"], "borderline": [], "target": "new-311", "intended": "전세대출", "how": "그대로"}
+{"id": "u-068", "text": "대설주의보", "type": "exact", "relevant": ["new-317"], "borderline": [], "target": "new-317", "intended": "대설주의보", "how": "그대로"}
+{"id": "u-069", "text": "띠별 운세", "type": "exact", "relevant": ["new-318"], "borderline": [], "target": "new-318", "intended": "띠별 운세", "how": "그대로"}
+{"id": "u-070", "text": "고무단 비니", "type": "exact", "relevant": ["new-320"], "borderline": [], "target": "new-320", "intended": "고무단 비니", "how": "그대로"}
+{"id": "u-071", "text": "번역가", "type": "partial", "relevant": ["new-302"], "borderline": [], "target": "new-302", "intended": "한밤의번역가", "how": "이름의 뒷부분만 기억함"}
+{"id": "u-072", "text": "정보관리사", "type": "partial", "relevant": ["new-313"], "borderline": [], "target": "new-313", "intended": "문서정보관리사", "how": "앞의 '문서'를 빼고 뒷부분만 기억함"}
+{"id": "u-073", "text": "산악회", "type": "partial", "relevant": ["new-314"], "borderline": [], "target": "new-314", "intended": "느린걸음 산악회", "how": "모임 이름의 뒷말만 기억함"}
+{"id": "u-074", "text": "느린우산", "type": "partial", "relevant": ["new-310"], "borderline": [], "target": "new-310", "intended": "느린 우산", "how": "띄어 쓴 말을 붙여 침"}
+{"id": "u-075", "text": "월세지원", "type": "partial", "relevant": ["new-312"], "borderline": [], "target": "new-312", "intended": "월세 지원", "how": "띄어 쓴 말을 붙여 침"}
+{"id": "u-076", "text": "사람용치약", "type": "partial", "relevant": ["new-316"], "borderline": [], "target": "new-316", "intended": "사람용 치약", "how": "띄어 쓴 말을 붙여 침"}
+{"id": "u-077", "text": "바닥 매트", "type": "partial", "relevant": ["new-319"], "borderline": [], "target": "new-319", "intended": "바닥매트", "how": "붙여 쓴 말을 띄어 침"}
+{"id": "u-078", "text": "등기부 등본", "type": "partial", "relevant": ["new-311", "img-064"], "borderline": [], "target": "new-311", "intended": "등기부등본", "how": "붙여 쓴 말을 띄어 침"}
+{"id": "u-079", "text": "커피 찌꺽기", "type": "typo", "relevant": ["new-301"], "borderline": [], "target": "new-301", "intended": "커피 찌꺼기", "how": "맞춤법을 잘못 알고 '찌꺼기'를 '찌꺽기'로 씀"}
+{"id": "u-080", "text": "뒷풀이", "type": "typo", "relevant": ["new-314"], "borderline": [], "target": "new-314", "intended": "뒤풀이", "how": "맞춤법을 잘못 알고 사이시옷을 넣음"}
+{"id": "u-081", "text": "몬스테하", "type": "typo", "relevant": ["new-315"], "borderline": [], "target": "new-315", "intended": "몬스테라", "how": "ㄹ 대신 바로 옆 글쇠 ㅎ을 누름"}
+{"id": "u-082", "text": "한빛자격검장원", "type": "typo", "relevant": ["new-313"], "borderline": [], "target": "new-313", "intended": "한빛자격검정원", "how": "'정'의 ㅓ 대신 바로 옆 글쇠 ㅏ를 누름"}
+{"id": "u-083", "text": "친망", "type": "typo", "relevant": ["new-319"], "borderline": [], "target": "new-319", "intended": "침낭", "how": "ㅁ과 ㄴ을 누르는 순서가 뒤바뀜"}
+{"id": "u-084", "text": "초미세머지", "type": "typo", "relevant": ["new-317"], "borderline": [], "target": "new-317", "intended": "초미세먼지", "how": "'먼'의 받침 ㄴ을 빠뜨림"}
+{"id": "u-085", "text": "송ㅇ곳니", "type": "typo", "relevant": ["new-316"], "borderline": [], "target": "new-316", "intended": "송곳니", "how": "받침 ㅇ을 한 번 더 누름"}
+{"id": "u-086", "text": "dpswlsdhdlf", "type": "typo", "relevant": ["new-320"], "borderline": [], "target": "new-320", "intended": "엔진오일", "how": "한/영 전환을 잊고 영문 상태로 침"}
+{"id": "u-087", "text": "야간 도서과", "type": "typo", "relevant": ["new-303"], "borderline": [], "target": "new-303", "intended": "야간 도서관", "how": "아직 다 치지 않아 마지막 글자의 받침 ㄴ이 없음"}
+{"id": "u-088", "text": "개달은 것들", "type": "typo", "relevant": ["new-302"], "borderline": [], "target": "new-302", "intended": "깨달은 것들", "how": "시프트가 안 눌려 ㄲ이 ㄱ으로 들어감"}
