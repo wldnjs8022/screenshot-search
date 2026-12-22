@@ -18,7 +18,8 @@ together 점수 "dist/shotsearch eval" 부품 "dist/ScreenshotSearch.app/Content
 cat .build/check-점수.log
 
 for binary in dist/shotsearch dist/ScreenshotSearch.app/Contents/MacOS/ScreenshotSearch; do
-  if nm -u $binary | grep -E '_(socket|connect|getaddrinfo|nw_.*|CFSocket.*|CFStreamCreatePairWithSocket.*|OBJC_CLASS_\$_NSURL(Session|Connection|Download).*|\$s7Network.*)$'; then
+  # Data(contentsOf:)에 웹 주소를 주는 것은 파일을 여는 것과 기호가 같다. 그래서 쓰는 프레임워크와 들어 있는 주소도 본다. 애플 주소는 서명 인증서에 들어간다.
+  if { nm -u $binary; otool -L $binary; strings -a $binary } | grep -v 'apple\.com' | grep -E '_(socket|connect|getaddrinfo|nw_.*|CFSocket.*|CFStreamCreatePairWithSocket.*|OBJC_CLASS_\$_NSURL(Session|Connection|Download).*|\$s7Network.*)$|/(WebKit|Network|CFNetwork)\.framework/|(https?|wss?|ftp)://'; then
     echo "네트워크를 쓰는 코드가 있습니다: $binary"; exit 1
   fi
   if LC_ALL=C grep -aqF "$HOME" $binary; then echo "빌드한 사람의 폴더 경로가 들어 있습니다: $binary"; exit 1; fi
