@@ -124,17 +124,6 @@ public struct Evaluation: Sendable {
         return library
     }
 
-    /// 돌릴 때마다 같은 순서를 주는 난수.
-    private struct SplitMix: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var mixed = (state ^ (state >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
-            return mixed ^ (mixed >> 31)
-        }
-    }
-
     /// `step`을 주면 그만큼 건너뛰며 일부만 물어본다.
     public func run(on library: Library, every step: Int = 1) async throws -> [Outcome] {
         var outcomes: [Outcome] = []
@@ -165,5 +154,16 @@ public struct Evaluation: Sendable {
             scores[outcome.question.type] = score
         }
         return scores
+    }
+}
+
+/// 돌릴 때마다 같은 순서를 주는 난수.
+struct SplitMix: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var mixed = (state ^ (state >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
+        return mixed ^ (mixed >> 31)
     }
 }

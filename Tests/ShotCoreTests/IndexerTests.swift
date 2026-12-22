@@ -70,6 +70,34 @@ private struct Setup {
         #expect(try await setup.names("환불") == [])
     }
 
+    /// 읽고 있는 동안에도 파일을 마구 만들고, 고치고, 이름을 바꾸고, 지운 뒤 색인이 폴더와 똑같은지 본다.
+    @Test(arguments: 1...8) func followsWhateverHappensInTheFolder(seed: UInt64) async throws {
+        let setup = try await Setup(), files = FileManager.default
+        var dice = SplitMix(state: seed), number = 0
+        func names() throws -> [String] { try files.contentsOfDirectory(atPath: setup.folder.url.path).sorted() }
+        for _ in 0..<40 {
+            for _ in 0..<Int.random(in: 1...6, using: &dice) {
+                number += 1
+                let one = try names().randomElement(using: &dice) ?? "0.png", two = try names().randomElement(using: &dice) ?? "0.png"
+                let new = setup.folder.file("새 \(number).png"), text = Data("내용\(number)".utf8)
+                switch try names().isEmpty ? 0 : Int.random(in: 0..<8, using: &dice) {
+                case 0, 1: try text.write(to: setup.folder.file("\(Int.random(in: 0..<20, using: &dice)).png"), options: .atomic)
+                case 2: try text.write(to: setup.folder.file(one))
+                case 3, 4: try files.moveItem(at: setup.folder.file(one), to: new)
+                case 5: try files.copyItem(at: setup.folder.file(one), to: new)
+                case 6 where one != two: _ = try files.replaceItemAt(setup.folder.file(one), withItemAt: setup.folder.file(two))
+                default: try files.removeItem(at: setup.folder.file(one))
+                }
+                if Int.random(in: 0..<3, using: &dice) == 0 { await setup.indexer.scan() }
+            }
+            await setup.index()
+            var indexed: [String: String] = [:], actual: [String: String] = [:]
+            for shot in try await setup.library.search("", limit: 1_000).results.map(\.shot) { indexed[shot.url.lastPathComponent] = shot.lines.first?.text ?? "읽지 않음" }
+            for name in try names() { actual[name] = try String(contentsOf: setup.folder.file(name), encoding: .utf8) }
+            try #require(indexed == actual)
+        }
+    }
+
     @Test func oneBadImageDoesNotStopTheRest() async throws {
         let setup = try await Setup()
         try setup.write("a.png", "요금 안내")

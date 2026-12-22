@@ -171,9 +171,12 @@ public actor Library {
 
         try database.transaction {
             for item in unseen.values { try database.run("DELETE FROM shot WHERE id = ?1", .integer(item.id)) }
-            // 두 파일이 서로 이름을 맞바꾼 경우에도 겹치지 않게 두 번에 나눠 바꾼다.
-            for (id, _) in renamed { try database.run("UPDATE shot SET path = ?2 WHERE id = ?1", .integer(id), .text("\u{0}\(id)")) }
-            for (id, path) in renamed { try database.run("UPDATE shot SET path = ?2 WHERE id = ?1", .integer(id), .text(path)) }
+            // 서로 이름을 물려받은 경우에도 겹치지 않게 두 번에 나눠 바꾼다. 파일 이름에는 /가 들어갈 수 없으므로 진짜 이름과 겹치지 않는다.
+            for (id, _) in renamed { try database.run("UPDATE shot SET path = ?2 WHERE id = ?1", .integer(id), .text("/\(id)")) }
+            // 읽기 직전에 이름이 바뀌었으면 파일을 찾지 못해 포기했을 수 있다. 새 이름으로 다시 읽는다.
+            for (id, path) in renamed {
+                try database.run("UPDATE shot SET path = ?2, attempts = 0, state = CASE state WHEN 2 THEN 0 ELSE state END WHERE id = ?1", .integer(id), .text(path))
+            }
             for (item, file) in changed {
                 try database.run("DELETE FROM reading WHERE shot = ?1", .integer(item.id))
                 try database.run("""

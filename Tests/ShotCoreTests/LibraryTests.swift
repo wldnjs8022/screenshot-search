@@ -163,6 +163,26 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
         #expect(try await library.counts().waiting == 0)
     }
 
+    /// Finder에서 여러 장의 이름을 한꺼번에 바꾼 경우.
+    @Test func renamingSeveralAtOnceKeepsTheTexts() async throws {
+        let (library, folder) = try await makeLibrary(["요금 안내", "배송 조회", "환불 규정"])
+        try await library.reconcile(folder: folder, with: (1...3).map { stamp("여행 \($0).png", file: Int64($0)) })
+        #expect(names(try await library.search("요금")) == ["여행 1"])
+        #expect(names(try await library.search("환불")) == ["여행 3"])
+        #expect(try await library.counts().waiting == 0)
+    }
+
+    /// 읽기 직전에 이름이 바뀌면 파일을 찾지 못해 포기하게 된다. 새 이름을 알면 다시 읽어야 한다.
+    @Test func renamedJustBeforeReadingIsReadAgain() async throws {
+        let library = try Library(at: nil)
+        let folder = try await library.addFolder(URL(filePath: "/가짜")).id
+        try await library.reconcile(folder: folder, with: [stamp("a.png", file: 1)])
+        try await library.giveUp(on: try #require(try await library.nextJob()))
+        #expect(try await library.nextJob() == nil)
+        try await library.reconcile(folder: folder, with: [stamp("b.png", file: 1)])
+        #expect(try await library.nextJob()?.url.lastPathComponent == "b.png")
+    }
+
     @Test func swappingNamesKeepsBothTexts() async throws {
         let (library, folder) = try await makeLibrary(["요금 안내", "배송 조회"])
         try await library.reconcile(folder: folder, with: [stamp("1.png", file: 1), stamp("0.png", file: 2)])
