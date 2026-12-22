@@ -43,9 +43,19 @@ struct Arguments {
     }
 }
 
-struct Problem: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
+struct Problem: LocalizedError {
+    let errorDescription: String?
+    init(_ description: String) { errorDescription = description }
+}
+
+func explain(_ error: any Error) -> String {
+    switch error {
+    case Worker.Failure.unreadable(.tooLarge): "너무 큰 이미지입니다."
+    case Worker.Failure.unreadable: "읽을 수 없는 이미지입니다."
+    case Worker.Failure.notPermitted: "이 폴더를 읽을 권한이 없습니다."
+    case Worker.Failure.crashed, Worker.Failure.tookTooLong: "이 이미지를 읽다가 글자 읽기 프로세스가 끝났습니다."
+    default: error.localizedDescription
+    }
 }
 
 func openLibrary(_ arguments: Arguments) throws -> Library {
@@ -103,9 +113,14 @@ func search(_ arguments: Arguments) async throws {
     if found.results.isEmpty { print("찾은 것이 없습니다.") }
 }
 
+func openEvaluation(_ arguments: Arguments) throws -> Evaluation {
+    let folder = URL(filePath: arguments.values["--eval"] ?? "eval", directoryHint: .isDirectory)
+    guard FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else { throw Problem("평가 자료가 없습니다. 저장소 폴더에서 실행하거나 --eval <폴더>로 알려주세요.") }
+    return try Evaluation(folder: folder, questions: arguments.values["--queries"].map { URL(filePath: $0) })
+}
+
 func evaluate(_ arguments: Arguments) async throws {
-    let evaluation = try Evaluation(folder: URL(filePath: arguments.values["--eval"] ?? "eval", directoryHint: .isDirectory),
-                                    questions: arguments.values["--queries"].map { URL(filePath: $0) })
+    let evaluation = try openEvaluation(arguments)
     let text = arguments.values["--text"].map { URL(filePath: $0) }
     if let times = arguments.values["--orders"].flatMap(Int.init) { return try await evaluateInManyOrders(evaluation, text, times) }
 
@@ -144,7 +159,7 @@ func evaluateInManyOrders(_ evaluation: Evaluation, _ text: URL?, _ times: Int) 
 }
 
 func measureSpeed(_ arguments: Arguments) async throws {
-    let evaluation = try Evaluation(folder: URL(filePath: arguments.values["--eval"] ?? "eval", directoryHint: .isDirectory))
+    let evaluation = try openEvaluation(arguments)
     let count = arguments.words.dropFirst().first.flatMap(Int.init) ?? 10_000
     let library = try await evaluation.libraryOfMixedLines(count: count)
     let clock = ContinuousClock()
@@ -178,6 +193,6 @@ do {
     default: print(usage)
     }
 } catch {
-    FileHandle.standardError.write(Data("\(error)\n".utf8))
+    FileHandle.standardError.write(Data("\(explain(error))\n".utf8))
     exit(1)
 }
