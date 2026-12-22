@@ -14,18 +14,22 @@ struct SearchText {
     /// 글자와 숫자만 남긴다. 영어는 소문자로, 전각 문자는 보통 문자로 바꾸고, 3,000은 3000으로 만든다.
     ///
     /// 한글에 붙은 빈칸은 없앤다. "요금 표"와 "요금표"가 같아지고, 줄이 바뀌며 갈라진 단어도 이어진다.
-    /// 영어 단어 사이의 빈칸은 남긴다.
-    init(_ text: String) {
-        let folded = Self.fold(text)
+    /// 영어 단어 사이의 빈칸은 남긴다. 다만 Wi-Fi와 wifi, GPT-4와 gpt4, 16 GB와 16gb는 같은 말로 본다.
+    init(_ text: String) { self.init(folded: Self.fold(text)) }
+
+    private init(folded: SearchText) {
         scalars.reserveCapacity(folded.scalars.count)
         origin.reserveCapacity(folded.scalars.count)
         var gap = false
         for (index, scalar) in folded.scalars.enumerated() {
             if Self.isWordScalar(scalar) {
-                if gap, let last = scalars.last {
-                    // 빈칸의 위치를 다음 글자의 위치로 적으면 둘이 한 글자에서 나온 것처럼 보인다. 실제로 떨어진 곳을 적는다.
-                    // ½은 한 글자가 "1 2"로 풀린다. 그 자리를 넘으면 글의 끝을 벗어날 수 있다.
-                    if !Hangul.isHangul(last), !Hangul.isHangul(scalar) { append(" ", from: min(origin[origin.count - 1] + 1, folded.origin[index])) }
+                if gap, let last = scalars.last, !Hangul.isHangul(last), !Hangul.isHangul(scalar) {
+                    let isNumber = Self.isDigit(scalar), isHyphenated = index > 1 && Self.isHyphen(folded.scalars[index - 1]) && Self.isWordScalar(folded.scalars[index - 2])
+                    if isNumber == Self.isDigit(last), isNumber || !isHyphenated {
+                        // 빈칸의 위치를 다음 글자의 위치로 적으면 둘이 한 글자에서 나온 것처럼 보인다. 실제로 떨어진 곳을 적는다.
+                        // ½은 한 글자가 "1 2"로 풀린다. 그 자리를 넘으면 글의 끝을 벗어날 수 있다.
+                        append(" ", from: min(origin[origin.count - 1] + 1, folded.origin[index]))
+                    }
                 }
                 gap = false
                 append(scalar, from: folded.origin[index])
@@ -34,6 +38,29 @@ struct SearchText {
             } else {
                 gap = true
             }
+        }
+    }
+
+    /// 이미지에서 읽은 글. 전화번호와 계좌번호는 이음표 없이 쳐도 찾도록, 붙여 쓴 것을 뒤에 덧붙인다.
+    /// "3-5"나 "10-20"까지 붙이면 35를 찾을 때 나오므로 일곱 자리부터 한다.
+    /// 검색어에는 빈칸 두 개가 이어지지 않으므로, 덧붙인 것에 걸쳐서 맞는 일은 없다.
+    init(document text: String) {
+        let folded = Self.fold(text), letters = folded.scalars
+        self.init(folded: folded)
+        var start = 0
+        while start < letters.count {
+            guard Self.isDigit(letters[start]) else { start += 1; continue }
+            var end = start + 1, digits = 1
+            while Self.isDigit(letters, at: end) || end < letters.count && (Self.isHyphen(letters[end]) || letters[end] == ".") && Self.isDigit(letters, at: end + 1) {
+                if Self.isDigit(letters[end]) { digits += 1 }
+                end += 1
+            }
+            if digits >= 7, digits < end - start {
+                append(" ", from: (origin.last ?? 0) + 1)
+                append(" ", from: folded.origin[start] - 1)
+                for place in start..<end where Self.isDigit(letters[place]) { append(letters[place], from: folded.origin[place]) }
+            }
+            start = end
         }
     }
 
@@ -113,9 +140,9 @@ struct SearchText {
         }
     }
 
-    private static func isDigit(_ scalars: [Scalar], at index: Int) -> Bool {
-        scalars.indices.contains(index) && (0x30...0x39).contains(scalars[index].value)
-    }
+    private static func isDigit(_ scalar: Scalar) -> Bool { (0x30...0x39).contains(scalar.value) }
+    private static func isDigit(_ scalars: [Scalar], at index: Int) -> Bool { scalars.indices.contains(index) && isDigit(scalars[index]) }
+    private static func isHyphen(_ scalar: Scalar) -> Bool { scalar == "-" || scalar == "\u{2010}" }
 }
 
 extension Array where Element == Unicode.Scalar {

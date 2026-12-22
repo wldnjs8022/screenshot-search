@@ -39,6 +39,7 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
     struct Order: Sendable { let query: String, texts: [String], order: [String] }
     static let orders: [Order] = [
         Order(query: "지도", texts: ["지도 보기", "약도와지도", "아버지 도착"], order: ["0", "1", "2"]),
+        Order(query: "제주", texts: ["제주 여행", "제 주소는 여기"], order: ["0", "1"]),
         Order(query: "요금", texts: ["요금이 올랐습니다", "요금", "통신요금 안내"], order: ["1", "0", "2"]),
         Order(query: "요그", texts: ["요그르트", "요금 안내", "나요 그래"], order: ["0", "1", "2"]),
         Order(query: "요금 표", texts: ["표와 요금", "요금표", "요금 표시"], order: ["2", "1", "0"]),
@@ -109,6 +110,48 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
     }
 
     /// 주문번호나 금액을 찾는 사람에게 다른 번호를 보여주면 안 된다.
+    @Test func findsOtherSpellings() async throws {
+        let (library, _) = try await makeLibrary(["Wi-Fi 설정", "모델 GPT-4 사용", "메모리 16 GB", "전화 010-1234-5678", "계좌 110-123-456789", "JR東日本 노선", "2026.12.22 회의"])
+        for (query, expected) in [("wifi", "0"), ("wi-fi", "0"), ("wi fi", "0"), ("gpt4", "1"), ("gpt 4", "1"), ("gpt-4", "1"), ("16gb", "2"), ("01012345678", "3"), ("1234-5678", "3"),
+                                  ("010 1234", "3"), ("110123456789", "4"), ("jr", "5"), ("東日", "5"), ("2026-12-22", "6"), ("2026/12/22", "6")] {
+            let found = try await library.search(query, correctingTypos: false)
+            #expect(names(found) == [expected] && found.kind == .asTyped, "\(query)")
+            #expect(!(found.results.first?.highlights.isEmpty ?? true), "\(query)가 어디에 있는지 표시한다")
+        }
+    }
+
+    /// 한/영 자판이 섞인 검색어와, 우연히 온전한 한글이 된 영어 단어.
+    @Test func readsEachWordOnItsOwnKeyboard() async throws {
+        let (library, _) = try await makeLibrary(["slack 알림 설정", "git push 오류", "disk 용량 부족", "sql 문법", "팬 비교", "요금 안내"])
+        for (query, reading, expected) in [("slack dkffla", "slack 알림", "0"), ("님차 알림", "slack 알림", "0"), ("햣", "git", "1"), ("햣 오류", "git 오류", "1"), ("야나", "disk", "2"),
+                                           ("야나 용량", "disk 용량", "2"), ("ㄴ비", "sql", "3"), ("DYRMA", "요금", "5")] {
+            let found = try await library.search(query)
+            #expect(names(found).first == expected && found.reading == reading && found.kind == .otherLayout, "\(query) → \(found.reading ?? "그대로") \(names(found))")
+        }
+        // 색인에 있는 말은 그대로 읽는다.
+        #expect(try await library.search("팬 비").kind == .asTyped)
+    }
+
+    /// 화면에 없는 말을 비슷하게 생긴 다른 말로 바꾸지 않는다. 같은 말을 다르게 적은 것은 찾는다.
+    @Test func correctsOnlyLikelySlips() async throws {
+        let (library, _) = try await makeLibrary(["고객센터 문의", "이름과 주소", "바위 언덕", "당근 케이크", "꽃다발 주문", "모니터 추천", "separate files"])
+        for query in ["문어", "여름", "가위"] { #expect(try await library.search(query).results.isEmpty, "\(query)") }
+        for (query, reading) in [("케익", "케이크"), ("꼿다발", "꽃다발"), ("모니커", "모니터"), ("seperate", "separate")] {
+            let found = try await library.search(query)
+            #expect(found.reading == reading, "\(query)")
+        }
+    }
+
+    /// 무엇으로 찾았다고 적은 말이 첫 결과에 정말로 있어야 한다.
+    @Test func namesAWordThatIsThere() async throws {
+        let (library, _) = try await makeLibrary(["모니터 추천", "모니터 세일", "모니터 받침대", "모니카 중고 앨범"])
+        let found = try await library.search("모니커 중고")
+        #expect(names(found) == ["3"] && found.reading == "모니카 중고")
+        // 가장 비슷한 말로 찾은 것이 먼저고, 다른 비슷한 말이 든 것도 그 뒤에 보여준다.
+        let all = try await library.search("모니커")
+        #expect(all.reading == "모니터" && Set(names(all).prefix(3)) == ["0", "1", "2"] && names(all).last == "3")
+    }
+
     @Test func numbersAreNeverCorrected() async throws {
         let (library, _) = try await makeLibrary(["주문번호 104477812", "결제 금액 1,234,500원"])
         #expect(try await library.search("104477813").results.isEmpty)
@@ -163,6 +206,19 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
         #expect(try await marked("요금표") == ["요금 표"])
         #expect(try await marked("요금ㅍ") == ["요금 표"])
         #expect(try await marked("검사") == ["검사"])
+    }
+
+    /// 이어진 말이 있으면 그것만, 떨어져 있으면 단어마다 표시한다. 시계나 가격의 5까지 칠하지 않는다.
+    @Test func marksThePhraseWhenItIsThere() async throws {
+        let (library, _) = try await makeLibrary(["오후 3:45\n총 1,250개\n아이폰 5 케이스\n15,900원", "이 글은 이번 일정\n이 사진을 저장\n전화 010-1234-5678"])
+        func marked(_ query: String) async throws -> [String] {
+            try await library.search(query).results.flatMap { result in result.highlights.map { String(result.shot.lines[$0.line].text[$0.range]) } }
+        }
+        #expect(try await marked("아이폰 5") == ["아이폰 5"])
+        #expect(try await marked("케이스 아이폰") == ["아이폰", "케이스"])
+        #expect(try await marked("이 사진") == ["이 사진"])
+        #expect(try await marked("01012345678") == ["010-1234-5678"])
+        #expect(try await marked("1250") == ["1,250"])
     }
 }
 

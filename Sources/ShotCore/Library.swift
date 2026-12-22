@@ -8,7 +8,7 @@ public actor Library {
     private let database: Database
     private var needsCleaning = false
     /// 표의 모양이나 글자를 다듬는 규칙(`SearchText`, `Hangul.keys`)이 바뀌면 올린다. 이미지를 다시 읽지 않고 색인만 새로 만든다.
-    private static let version: Int64 = 1
+    private static let version: Int64 = 2
     /// 읽는 방법이 바뀌면 올린다. 낮은 숫자로 읽어 둔 이미지는 다음에 열 때 다시 읽는다.
     public static let recipe = 1
     /// 긴 글을 붙여 넣으면 앞부분만 본다.
@@ -91,6 +91,7 @@ public actor Library {
               boxes TEXT NOT NULL
             );
             CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(keys, tokenize='trigram case_sensitive 1');
+            CREATE VIRTUAL TABLE IF NOT EXISTS pieces USING fts5vocab(words, row);
             INSERT INTO words(words, rank) VALUES('secure-delete', 1);
             CREATE TRIGGER IF NOT EXISTS reading_gone AFTER DELETE ON reading BEGIN
               DELETE FROM words WHERE rowid = old.shot;
@@ -256,7 +257,7 @@ public actor Library {
 
     /// 색인에 넣는 모양. 끝의 빈칸 두 개는 마지막 글쇠 한두 개도 세 글자로 찾을 수 있게 한다.
     static func indexed(_ text: String) -> String {
-        String(scalars: SearchText(text).keys().scalars) + "  "
+        String(scalars: SearchText(document: text).keys().scalars) + "  "
     }
 
     public func counts() throws -> LibraryCounts {
@@ -307,7 +308,7 @@ public actor Library {
         finder.correctsTypos = correctingTypos
         let found = try finder.find(text)
         output.results = try found.ids.compactMap { id in
-            try shot(id).map { SearchResult(shot: $0, highlights: Highlighter.highlights(of: found.words, in: $0.lines)) }
+            try shot(id).map { SearchResult(shot: $0, highlights: Highlighter.highlights(of: found.words, phrase: SearchText(found.reading).keys().scalars, in: $0.lines)) }
         }
         output.kind = found.kind
         output.missing = found.missing

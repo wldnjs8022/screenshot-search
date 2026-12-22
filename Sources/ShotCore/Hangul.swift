@@ -156,10 +156,19 @@ enum Hangul {
         return readings.filter { seen.insert($0).inserted }
     }
 
+    /// 단어 하나를 읽는 방법. 그럴듯한 것부터 준다. "햣"은 git이고 "야나"는 disk지만 한국어와 구별되지 않으므로, 색인에 있는지 보고 골라야 한다.
+    static func readings(ofWord word: String) -> [String] {
+        let latin = asLatin(Substring(word))
+        return latin.hasLooseLetters ? [latin.text, word] : [word, asHangul(Substring(word)) ?? word, latin.text]
+    }
+
     /// 온전한 글자로 모이지 않으면 원래 영어를 친 것으로 보고 nil을 준다. 마지막 글자는 치는 중일 수 있다(dyrmav → 요금ㅍ).
     private static func asHangul(_ word: Substring) -> String? {
         // 한글을 칠 때 Shift를 누르는 글쇠는 일곱 개뿐이다. "DB"처럼 다른 대문자가 있으면 영어다. 긴 것은 Caps Lock일 수 있다.
         if word.unicodeScalars.count < 4, word.unicodeScalars.contains(where: { $0.properties.isUppercase && hangulForLatin[$0] == nil }) { return nil }
+        // 모두 대문자면 Caps Lock을 켜고 친 것이다. 그대로 읽으면 DYRMA가 "요금"이 아니라 "요끔"이 된다.
+        let letters = word.unicodeScalars.filter(\.properties.isAlphabetic)
+        let word = letters.count >= 4 && letters.allSatisfy(\.properties.isUppercase) ? Substring(word.lowercased()) : word
         let keys = word.unicodeScalars.map { hangulForLatin[$0] ?? hangulForLatin[$0.properties.lowercaseMapping.unicodeScalars.first!] ?? $0 }
         let composed = compose(keys)
         guard composed.contains(where: isSyllable), !composed.dropLast().contains(where: isLetter), !isVowel(composed.last!) else { return nil }
