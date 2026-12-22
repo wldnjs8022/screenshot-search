@@ -10,6 +10,7 @@ import SwiftUI
     private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        endEarlierCopies()
         guard let library = openLibrary() else { return NSApp.terminate(nil) }
         let indexer = Indexer(library: library, reader: Worker(executable: Bundle.main.executableURL!))
         let model = SearchModel(library: library)
@@ -33,11 +34,18 @@ import SwiftUI
         }
     }
 
+    /// --library <파일>은 자기 색인을 건드리지 않고 시험해 볼 때 쓴다.
+    private let testLibrary = CommandLine.arguments.firstIndex(of: "--library").flatMap { CommandLine.arguments.dropFirst($0 + 1).first }.map { URL(filePath: $0) }
+
+    /// 다른 폴더에 있는 같은 앱이 이미 켜져 있으면 끝낸다. 둘 다 있으면 단축키 한 번에 창이 두 개 뜬다.
+    private func endEarlierCopies() {
+        guard testLibrary == nil, let name = Bundle.main.bundleIdentifier else { return }
+        for other in NSRunningApplication.runningApplications(withBundleIdentifier: name) where other != .current { other.terminate() }
+    }
+
     /// 색인은 이미지에서 다시 만들 수 있다. 파일이 깨졌으면 물어보고 새로 만든다.
     private func openLibrary() -> Library? {
-        // --library <파일>은 자기 색인을 건드리지 않고 시험해 볼 때 쓴다.
-        let place = CommandLine.arguments.firstIndex(of: "--library").flatMap { CommandLine.arguments.dropFirst($0 + 1).first }
-            .map { URL(filePath: $0) } ?? Library.standardLocation
+        let place = testLibrary ?? Library.standardLocation
         do { return try Library(at: place) } catch {
             let alert = NSAlert()
             alert.messageText = "색인을 열 수 없습니다"
