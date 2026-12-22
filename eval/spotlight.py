@@ -3,8 +3,9 @@
     python3 eval/spotlight.py <a new folder that Spotlight indexes>
 
 Spotlight reads images on its own schedule, which can take days. To compare only the searching, this gives it the text
-this app read (ocr.jsonl) as 88 text files, waits until they are indexed, and runs every query with `mdfind -interpret`,
-which reads a query the way the Spotlight window does. mdfind gives no order, so "found" means anywhere in its answer.
+this app read (ocr.jsonl) as 88 text files, waits until they are indexed, and runs every query with `mdfind -interpret`.
+Its manual says that treats the query as if it had been typed into the Spotlight menu; the window itself was not tested.
+mdfind gives no order, so "found" means anywhere in its answer.
 The answers go to eval/spotlight.jsonl. The folder is removed at the end.
 """
 import json, subprocess, sys, time
