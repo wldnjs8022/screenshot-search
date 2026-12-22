@@ -1,0 +1,13 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+dist/
+*.app
+*.dmg
+# indexes hold text read from real screenshots
+*.sqlite
+*.sqlite-*
+*.db
+# anything measured on a person's own screenshots stays on their Mac
+/private/

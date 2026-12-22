@@ -1,0 +1,126 @@
+{"id": "q-001", "text": "강제 추출", "type": "exact", "relevant": ["img-071"], "borderline": [], "target": "img-071"}
+{"id": "q-002", "text": "사본으로 저장", "type": "exact", "relevant": ["img-054"], "borderline": [], "target": "img-054"}
+{"id": "q-003", "text": "PG-4102", "type": "exact", "relevant": ["img-014"], "borderline": [], "target": "img-014"}
+{"id": "q-004", "text": "순환 대기", "type": "exact", "relevant": ["img-076"], "borderline": [], "target": "img-076"}
+{"id": "q-005", "text": "운송장 번호", "type": "exact", "relevant": ["img-016", "img-028", "img-036"], "borderline": [], "target": "img-016"}
+{"id": "q-006", "text": "connection pool", "type": "exact", "relevant": ["img-009"], "borderline": [], "target": "img-009"}
+{"id": "q-007", "text": "No space left on device", "type": "exact", "relevant": ["img-067"], "borderline": [], "target": "img-067"}
+{"id": "q-008", "text": "공복 혈당", "type": "exact", "relevant": ["img-074"], "borderline": [], "target": "img-074"}
+{"id": "q-009", "text": "포트 포워딩", "type": "exact", "relevant": ["img-070"], "borderline": [], "target": "img-070"}
+{"id": "q-010", "text": "모퉁이커피", "type": "exact", "relevant": ["img-008", "img-036", "img-073"], "borderline": [], "target": "img-008"}
+{"id": "q-011", "text": "월세", "type": "exact", "relevant": ["img-011", "img-047", "img-085"], "borderline": [], "target": "img-011"}
+{"id": "q-012", "text": "stale-while-revalidate", "type": "exact", "relevant": ["img-007"], "borderline": [], "target": "img-007"}
+{"id": "q-013", "text": "기말고사 시간표", "type": "exact", "relevant": ["img-031"], "borderline": [], "target": "img-031"}
+{"id": "q-014", "text": "솔방울랩", "type": "exact", "relevant": ["img-009", "img-036", "img-058"], "borderline": ["img-072"], "target": "img-058"}
+{"id": "q-015", "text": "License key", "type": "exact", "relevant": ["img-034"], "borderline": [], "target": "img-034"}
+{"id": "q-016", "text": "고기국수", "type": "exact", "relevant": ["img-050"], "borderline": [], "target": "img-050"}
+{"id": "q-017", "text": "시청역 3번 출구", "type": "exact", "relevant": ["img-004"], "borderline": [], "target": "img-004"}
+{"id": "q-018", "text": "바다에 가지 않았다", "type": "exact", "relevant": ["img-082"], "borderline": [], "target": "img-082"}
+{"id": "q-019", "text": "요금 표", "type": "partial", "relevant": ["img-018", "img-048", "img-049", "img-051", "img-053"], "borderline": [], "target": "img-049", "how": "spacing"}
+{"id": "q-020", "text": "구름창고 요금", "type": "partial", "relevant": ["img-036", "img-049"], "borderline": [], "target": "img-049", "how": "inside compound"}
+{"id": "q-021", "text": "가상서버 요금", "type": "partial", "relevant": ["img-018"], "borderline": [], "target": "img-018", "how": "spacing"}
+{"id": "q-022", "text": "확정 일자", "type": "partial", "relevant": ["img-064"], "borderline": [], "target": "img-064", "how": "spacing"}
+{"id": "q-023", "text": "체감온도", "type": "partial", "relevant": ["img-038"], "borderline": [], "target": "img-038", "how": "spacing"}
+{"id": "q-024", "text": "검진 결과", "type": "partial", "relevant": ["img-074"], "borderline": [], "target": "img-074", "how": "inside compound"}
+{"id": "q-025", "text": "청소기", "type": "partial", "relevant": ["img-006"], "borderline": [], "target": "img-006", "how": "inside compound"}
+{"id": "q-026", "text": "화상면접", "type": "partial", "relevant": ["img-036", "img-047"], "borderline": ["img-050"], "target": "img-047", "how": "spacing"}
+{"id": "q-027", "text": "무료 취소", "type": "partial", "relevant": ["img-001", "img-012"], "borderline": [], "target": "img-001", "how": "without particle"}
+{"id": "q-028", "text": "재고현황", "type": "partial", "relevant": ["img-035"], "borderline": [], "target": "img-035", "how": "spacing"}
+{"id": "q-029", "text": "합계 음수", "type": "partial", "relevant": ["img-075"], "borderline": [], "target": "img-075", "how": "without particle"}
+{"id": "q-030", "text": "중복 주문", "type": "partial", "relevant": ["img-066"], "borderline": [], "target": "img-066", "how": "without particle"}
+{"id": "q-031", "text": "전기주전자", "type": "partial", "relevant": ["img-021"], "borderline": [], "target": "img-021", "how": "spacing"}
+{"id": "q-032", "text": "상평통보", "type": "partial", "relevant": ["img-061"], "borderline": [], "target": "img-061", "how": "without particle"}
+{"id": "q-033", "text": "내시경", "type": "partial", "relevant": ["img-027", "img-047"], "borderline": [], "target": "img-027", "how": "inside compound"}
+{"id": "q-034", "text": "신규 입사", "type": "partial", "relevant": ["img-072"], "borderline": [], "target": "img-072", "how": "inside compound"}
+{"id": "q-035", "text": "썸네일", "type": "partial", "relevant": ["img-037"], "borderline": [], "target": "img-037", "how": "without particle"}
+{"id": "q-036", "text": "종량제 봉투", "type": "partial", "relevant": ["img-087"], "borderline": [], "target": "img-087", "how": "spacing"}
+{"id": "q-037", "text": "송금 내역", "type": "paraphrase", "relevant": ["img-011", "img-084"], "borderline": [], "target": "img-084"}
+{"id": "q-038", "text": "잠 안 올 때", "type": "paraphrase", "relevant": ["img-033"], "borderline": [], "target": "img-033"}
+{"id": "q-039", "text": "부동산 사기 예방", "type": "paraphrase", "relevant": ["img-064"], "borderline": [], "target": "img-064"}
+{"id": "q-040", "text": "홍수 피해", "type": "paraphrase", "relevant": ["img-060"], "borderline": [], "target": "img-060"}
+{"id": "q-041", "text": "병원 예약", "type": "paraphrase", "relevant": ["img-027"], "borderline": ["img-047", "img-079"], "target": "img-027"}
+{"id": "q-042", "text": "친구들이랑 저녁 약속", "type": "paraphrase", "relevant": ["img-024"], "borderline": ["img-047"], "target": "img-024"}
+{"id": "q-043", "text": "물건값 흥정", "type": "paraphrase", "relevant": ["img-004"], "borderline": [], "target": "img-004"}
+{"id": "q-044", "text": "휴면 계정 조회", "type": "paraphrase", "relevant": ["img-026"], "borderline": [], "target": "img-026"}
+{"id": "q-045", "text": "사이즈 안 맞는 옷", "type": "paraphrase", "relevant": ["img-017"], "borderline": [], "target": "img-017"}
+{"id": "q-046", "text": "당뇨 위험", "type": "paraphrase", "relevant": ["img-074"], "borderline": [], "target": "img-074"}
+{"id": "q-047", "text": "아침밥 주는 숙소", "type": "paraphrase", "relevant": ["img-001"], "borderline": [], "target": "img-001"}
+{"id": "q-048", "text": "사이트 느려졌을 때 대화", "type": "paraphrase", "relevant": ["img-009"], "borderline": [], "target": "img-009"}
+{"id": "q-049", "text": "컴퓨터 용량 부족", "type": "paraphrase", "relevant": ["img-062", "img-067"], "borderline": [], "target": "img-062"}
+{"id": "q-050", "text": "엔화 시세", "type": "paraphrase", "relevant": ["img-039"], "borderline": [], "target": "img-039"}
+{"id": "q-051", "text": "헬스장 PT 비용", "type": "paraphrase", "relevant": ["img-053"], "borderline": [], "target": "img-053"}
+{"id": "q-052", "text": "외장하드 안 빠짐", "type": "paraphrase", "relevant": ["img-071"], "borderline": [], "target": "img-071"}
+{"id": "q-053", "text": "디자인 프로그램 가격", "type": "paraphrase", "relevant": ["img-048"], "borderline": [], "target": "img-048"}
+{"id": "q-054", "text": "부모님이 보내준 반찬", "type": "paraphrase", "relevant": ["img-078"], "borderline": [], "target": "img-078"}
+{"id": "q-055", "text": "싱크대 물 새는 거", "type": "crosslingual", "relevant": ["img-086"], "borderline": [], "target": "img-086", "direction": "ko-en"}
+{"id": "q-056", "text": "광합성", "type": "crosslingual", "relevant": ["img-043"], "borderline": [], "target": "img-043", "direction": "ko-en"}
+{"id": "q-057", "text": "레몬 파스타", "type": "crosslingual", "relevant": ["img-030"], "borderline": [], "target": "img-030", "direction": "ko-en"}
+{"id": "q-058", "text": "등산 가방", "type": "crosslingual", "relevant": ["img-059"], "borderline": [], "target": "img-059", "direction": "ko-en"}
+{"id": "q-059", "text": "경사하강법", "type": "crosslingual", "relevant": ["img-029"], "borderline": [], "target": "img-029", "direction": "ko-en"}
+{"id": "q-060", "text": "재시도 코드", "type": "crosslingual", "relevant": ["img-056"], "borderline": ["img-077"], "target": "img-056", "direction": "ko-en"}
+{"id": "q-061", "text": "리스본 탑승권", "type": "crosslingual", "relevant": ["img-046"], "borderline": [], "target": "img-046", "direction": "ko-en"}
+{"id": "q-062", "text": "지역별 매출", "type": "crosslingual", "relevant": ["img-023"], "borderline": [], "target": "img-023", "direction": "ko-en"}
+{"id": "q-063", "text": "방해 금지 시간", "type": "crosslingual", "relevant": ["img-032"], "borderline": [], "target": "img-032", "direction": "ko-en"}
+{"id": "q-064", "text": "노트 앱 구독료", "type": "crosslingual", "relevant": ["img-051"], "borderline": [], "target": "img-051", "direction": "ko-en"}
+{"id": "q-065", "text": "프로그램 튕김", "type": "crosslingual", "relevant": ["img-045"], "borderline": [], "target": "img-045", "direction": "ko-en"}
+{"id": "q-066", "text": "연어 먹은 식당", "type": "crosslingual", "relevant": ["img-025"], "borderline": [], "target": "img-025", "direction": "ko-en"}
+{"id": "q-067", "text": "carrot cake", "type": "crosslingual", "relevant": ["img-010"], "borderline": [], "target": "img-010", "direction": "en-ko"}
+{"id": "q-068", "text": "supply and demand", "type": "crosslingual", "relevant": ["img-040"], "borderline": [], "target": "img-040", "direction": "en-ko"}
+{"id": "q-069", "text": "office chair", "type": "crosslingual", "relevant": ["img-088"], "borderline": [], "target": "img-088", "direction": "en-ko"}
+{"id": "q-070", "text": "keyboard shortcuts", "type": "crosslingual", "relevant": ["img-063"], "borderline": [], "target": "img-063", "direction": "en-ko"}
+{"id": "q-071", "text": "screen resolution", "type": "crosslingual", "relevant": ["img-022"], "borderline": [], "target": "img-022", "direction": "en-ko"}
+{"id": "q-072", "text": "flight to Fukuoka", "type": "crosslingual", "relevant": ["img-003"], "borderline": [], "target": "img-003", "direction": "en-ko"}
+{"id": "q-073", "text": "영수증", "type": "descriptive", "relevant": ["img-008", "img-025", "img-034", "img-087"], "borderline": [], "target": null}
+{"id": "q-074", "text": "에러 창", "type": "descriptive", "relevant": ["img-014", "img-045", "img-054", "img-071"], "borderline": [], "target": null}
+{"id": "q-075", "text": "비행기 표", "type": "descriptive", "relevant": ["img-003", "img-046"], "borderline": [], "target": null}
+{"id": "q-076", "text": "기차표", "type": "descriptive", "relevant": ["img-041"], "borderline": ["img-047"], "target": "img-041"}
+{"id": "q-077", "text": "채팅 캡처", "type": "descriptive", "relevant": ["img-004", "img-009", "img-024", "img-078", "img-086"], "borderline": ["img-027"], "target": null}
+{"id": "q-078", "text": "레시피", "type": "descriptive", "relevant": ["img-010", "img-030", "img-052"], "borderline": [], "target": null}
+{"id": "q-079", "text": "강의 자료", "type": "descriptive", "relevant": ["img-029", "img-040", "img-043", "img-061", "img-076"], "borderline": [], "target": null}
+{"id": "q-080", "text": "채용 공고", "type": "descriptive", "relevant": ["img-058"], "borderline": [], "target": "img-058"}
+{"id": "q-081", "text": "소스 코드", "type": "descriptive", "relevant": ["img-015", "img-026", "img-037", "img-056", "img-066"], "borderline": ["img-080"], "target": null}
+{"id": "q-082", "text": "터미널", "type": "descriptive", "relevant": ["img-067", "img-075", "img-077", "img-080"], "borderline": ["img-072"], "target": null}
+{"id": "q-083", "text": "뉴스 기사", "type": "descriptive", "relevant": ["img-005", "img-060"], "borderline": ["img-033", "img-064"], "target": "img-060"}
+{"id": "q-084", "text": "환경설정", "type": "descriptive", "relevant": ["img-022", "img-032", "img-062", "img-063", "img-070"], "borderline": [], "target": null}
+{"id": "q-085", "text": "논문", "type": "descriptive", "relevant": ["img-083"], "borderline": [], "target": "img-083"}
+{"id": "q-086", "text": "엑셀", "type": "descriptive", "relevant": ["img-023", "img-035", "img-085"], "borderline": [], "target": null}
+{"id": "q-087", "text": "달력", "type": "descriptive", "relevant": ["img-047", "img-079"], "borderline": [], "target": null}
+{"id": "q-088", "text": "쇼핑몰 상품 페이지", "type": "descriptive", "relevant": ["img-006", "img-021", "img-059", "img-088"], "borderline": [], "target": null}
+{"id": "q-089", "text": "메일함", "type": "descriptive", "relevant": ["img-036"], "borderline": [], "target": "img-036"}
+{"id": "q-090", "text": "전시회 티켓", "type": "descriptive", "relevant": ["img-055"], "borderline": [], "target": "img-055"}
+{"id": "q-091", "text": "파란 막대그래프", "type": "visual", "relevant": ["img-081"], "borderline": [], "target": "img-081"}
+{"id": "q-092", "text": "지도", "type": "visual", "relevant": ["img-065"], "borderline": ["img-012", "img-019"], "target": "img-065"}
+{"id": "q-093", "text": "노을 지는 산", "type": "visual", "relevant": ["img-069"], "borderline": [], "target": "img-069"}
+{"id": "q-094", "text": "고양이 그림", "type": "visual", "relevant": ["img-044"], "borderline": [], "target": "img-044"}
+{"id": "q-095", "text": "보라색 주황색 점 그래프", "type": "visual", "relevant": ["img-068"], "borderline": [], "target": "img-068"}
+{"id": "q-096", "text": "주식 차트", "type": "visual", "relevant": ["img-057"], "borderline": [], "target": "img-057"}
+{"id": "q-097", "text": "도넛 그래프", "type": "visual", "relevant": ["img-013"], "borderline": [], "target": "img-013"}
+{"id": "q-098", "text": "빨간 꺾은선 그래프", "type": "visual", "relevant": ["img-042"], "borderline": [], "target": "img-042"}
+{"id": "q-099", "text": "노란 포스트잇", "type": "visual", "relevant": ["img-020"], "borderline": ["img-072"], "target": "img-020"}
+{"id": "q-100", "text": "QR코드", "type": "visual", "relevant": ["img-041", "img-046", "img-055"], "borderline": [], "target": null}
+{"id": "q-101", "text": "지하철 노선도", "type": "visual", "relevant": ["img-019"], "borderline": [], "target": "img-019"}
+{"id": "q-102", "text": "아파트 평면도", "type": "visual", "relevant": ["img-002"], "borderline": [], "target": "img-002"}
+{"id": "q-103", "text": "달 뜬 밤바다", "type": "visual", "relevant": ["img-082"], "borderline": [], "target": "img-082"}
+{"id": "q-104", "text": "빨간 자동차", "type": "visual", "relevant": ["img-060"], "borderline": [], "target": "img-060"}
+{"id": "q-105", "text": "검은 화면에 초록 글씨", "type": "visual", "relevant": ["img-077"], "borderline": [], "target": "img-077"}
+{"id": "q-106", "text": "물고기 그림", "type": "visual", "relevant": ["img-005"], "borderline": [], "target": "img-005"}
+{"id": "q-107", "text": "어두운 배경 코드", "type": "visual", "relevant": ["img-026", "img-037", "img-056"], "borderline": ["img-080"], "target": null}
+{"id": "q-108", "text": "초록색 배낭", "type": "visual", "relevant": ["img-059"], "borderline": [], "target": "img-059"}
+{"id": "q-109", "text": "요금ㅍ", "type": "typo", "relevant": ["img-018", "img-048", "img-049", "img-051", "img-053"], "borderline": [], "target": "img-049", "intended": "요금표", "how": "composing"}
+{"id": "q-110", "text": "가곕", "type": "typo", "relevant": ["img-085"], "borderline": [], "target": "img-085", "intended": "가계부", "how": "composing"}
+{"id": "q-111", "text": "반품 젒", "type": "typo", "relevant": ["img-017"], "borderline": ["img-047"], "target": "img-017", "intended": "반품 접수", "how": "composing"}
+{"id": "q-112", "text": "무선 청속", "type": "typo", "relevant": ["img-006"], "borderline": [], "target": "img-006", "intended": "무선 청소기", "how": "composing"}
+{"id": "q-113", "text": "제주 여해", "type": "typo", "relevant": ["img-050"], "borderline": [], "target": "img-050", "intended": "제주 여행", "how": "composing"}
+{"id": "q-114", "text": "위내시겨", "type": "typo", "relevant": ["img-027", "img-047"], "borderline": [], "target": "img-027", "intended": "위내시경", "how": "composing"}
+{"id": "q-115", "text": "dhkdlvkdl", "type": "typo", "relevant": ["img-020"], "borderline": ["img-070"], "target": "img-020", "intended": "와이파이", "how": "wrong input source"}
+{"id": "q-116", "text": "wjstp rPdir", "type": "typo", "relevant": ["img-064"], "borderline": [], "target": "img-064", "intended": "전세 계약", "how": "wrong input source"}
+{"id": "q-117", "text": "ㅣㅑㅊ둔ㄷ", "type": "typo", "relevant": ["img-034"], "borderline": [], "target": "img-034", "intended": "license", "how": "wrong input source"}
+{"id": "q-118", "text": "김치찌게", "type": "typo", "relevant": ["img-052"], "borderline": [], "target": "img-052", "intended": "김치찌개", "how": "misspelling"}
+{"id": "q-119", "text": "후쿠오까", "type": "typo", "relevant": ["img-003"], "borderline": [], "target": "img-003", "intended": "후쿠오카", "how": "misspelling"}
+{"id": "q-120", "text": "당근 케잌", "type": "typo", "relevant": ["img-010"], "borderline": [], "target": "img-010", "intended": "당근 케이크", "how": "misspelling"}
+{"id": "q-121", "text": "환률", "type": "typo", "relevant": ["img-039"], "borderline": [], "target": "img-039", "intended": "환율", "how": "misspelling"}
+{"id": "q-122", "text": "베포 롤백", "type": "typo", "relevant": ["img-009"], "borderline": [], "target": "img-009", "intended": "배포 롤백", "how": "misspelling"}
+{"id": "q-123", "text": "merge confilct", "type": "typo", "relevant": ["img-075"], "borderline": [], "target": "img-075", "intended": "merge conflict", "how": "slip"}
+{"id": "q-124", "text": "건강건진", "type": "typo", "relevant": ["img-074"], "borderline": [], "target": "img-074", "intended": "건강검진", "how": "slip"}
+{"id": "q-125", "text": "배송 조홰", "type": "typo", "relevant": ["img-016", "img-028"], "borderline": ["img-036"], "target": "img-016", "intended": "배송 조회", "how": "slip"}
+{"id": "q-126", "text": "모니커 중고", "type": "typo", "relevant": ["img-004"], "borderline": [], "target": "img-004", "intended": "모니터 중고", "how": "slip"}
