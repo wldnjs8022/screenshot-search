@@ -1,0 +1,205 @@
+import AppKit
+import Carbon.HIToolbox
+import ShotCore
+import SwiftUI
+
+/// 창을 띄우지 않고 앱을 확인한다. 단축키, 한글 조합, ⌘ 단축키, 복사를 실제 부품으로 돌려 보고 화면을 PNG로 남긴다.
+///
+///     ScreenshotSearch --self-test <평가 폴더> <그림을 둘 폴더>
+@MainActor enum SelfTest {
+    private static var failures = 0
+
+    static func run(_ arguments: [String]) -> Int32 {
+        guard arguments.count == 3 else { print("사용법: --self-test <평가 폴더> <그림을 둘 폴더>"); return 2 }
+        NSApp.setActivationPolicy(.prohibited)
+        let output = URL(filePath: arguments[2], directoryHint: .isDirectory)
+        var library: Library?
+        Task { library = try? await Evaluation(folder: URL(filePath: arguments[1], directoryHint: .isDirectory)).libraryFromStoredText() }
+        guard wait(until: { library != nil }), let library else { print("평가 자료를 읽지 못했습니다"); return 2 }
+
+        hotKey()
+        let model = SearchModel(library: library)
+        let panel = SearchPanel(model: model)
+        Task {
+            var status = Indexer.Status()
+            if let counts = try? await library.counts() { status.counts = counts }
+            model.update(status)
+        }
+        composing(model, panel)
+        commands(model, panel)
+        pictures(model, panel, output)
+        settingsPictures(output)
+
+        check("창을 띄우지 않았다", NSApp.windows.allSatisfy { !$0.isVisible } && !NSApp.isActive)
+        print(failures == 0 ? "모두 통과" : "실패 \(failures)개")
+        return failures == 0 ? 0 : 1
+    }
+
+    private static func check(_ name: String, _ passed: Bool, _ detail: @autoclosure () -> String = "") {
+        if !passed { failures += 1 }
+        print(passed ? "  통과  \(name)" : "  실패  \(name)  \(detail())")
+    }
+
+    private static func wait(until condition: () -> Bool) -> Bool {
+        for _ in 0..<500 { if condition() { return true }; spin(0.01) }
+        return condition()
+    }
+
+    private static func spin(_ seconds: TimeInterval) { RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds)) }
+
+    // MARK: 단축키
+
+    private static func hotKey() {
+        var presses = 0
+        let key = HotKey(.controlShiftCommandF) { presses += 1 }
+        check("단축키를 등록한다", key != nil)
+        // 키를 누르는 대신, 눌렀을 때 오는 것과 같은 사건을 보낸다.
+        var event: EventRef?
+        CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), GetCurrentEventTime(), 0, &event)
+        SendEventToEventTarget(event, GetEventDispatcherTarget())
+        check("단축키를 누르면 알려준다", presses == 1)
+    }
+
+    // MARK: 한글 조합
+
+    /// 입력기가 보내는 것과 같은 호출을 입력 칸에 보낸다.
+    private static func composing(_ model: SearchModel, _ panel: SearchPanel) {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        spin(0.05)
+        guard let field = panel.contentView?.firstTextField, panel.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else {
+            return check("입력 칸을 찾는다", false)
+        }
+        let nowhere = NSRange(location: NSNotFound, length: 0), end = NSRange(location: 1, length: 0)
+        var seen: [String] = []
+        func step(_ body: () -> Void) { body(); spin(0.02); seen.append(model.query) }
+
+        // 조합 중인 글자를 밑줄로 보여주는 방식
+        for text in ["ㅇ", "요"] { step { editor.setMarkedText(text, selectedRange: end, replacementRange: nowhere) } }
+        step { editor.insertText("요", replacementRange: nowhere); editor.setMarkedText("ㄱ", selectedRange: end, replacementRange: nowhere) }
+        for text in ["그", "금"] { step { editor.setMarkedText(text, selectedRange: end, replacementRange: nowhere) } }
+        check("조합하는 중에도 검색어가 바뀐다", seen == ["ㅇ", "요", "요ㄱ", "요그", "요금"], "\(seen)")
+        check("조합하는 중에 결과가 나온다", wait { !model.results.isEmpty && model.answered == "요금" } && editor.hasMarkedText())
+        step { editor.insertText("금", replacementRange: nowhere) }
+        check("다 치면 그대로 남는다", model.query == "요금" && !editor.hasMarkedText(), model.query)
+
+        // 이미 넣은 글자를 바꿔 쓰는 방식
+        model.query = ""
+        spin(0.05)
+        seen = []
+        step { editor.insertText("ㅇ", replacementRange: nowhere) }
+        for text in ["여", "역"] { step { editor.insertText(text, replacementRange: NSRange(location: 0, length: 1)) } }
+        check("글자를 바꿔 쓰는 입력 방식도 된다", seen == ["ㅇ", "여", "역"], "\(seen)")
+        model.query = ""
+        spin(0.05)
+        check("앱이 비우면 입력 칸도 빈다", editor.string.isEmpty, editor.string)
+    }
+
+    // MARK: ⌘ 단축키와 복사
+
+    private static func commands(_ model: SearchModel, _ panel: SearchPanel) {
+        model.query = "공복 혈당"
+        check("검색 결과를 고른다", wait { model.answered == "공복 혈당" && model.selected != nil })
+        var closed = 0
+        let close = model.close
+        model.close = { closed += 1 }
+        defer { model.close = close }
+
+        func press(_ key: Int, _ modifiers: NSEvent.ModifierFlags, _ characters: String) -> Bool {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                                         characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(key))!
+            return panel.performKeyEquivalent(with: event)
+        }
+        let settings = model.showSettings
+        var openedSettings = false
+        model.showSettings = { openedSettings = true }
+        check("한글 자판에서도 ⌘ 단축키가 듣는다", press(kVK_ANSI_W, .command, "ㅈ") && press(kVK_ANSI_Comma, .command, ",") && openedSettings)
+        model.showSettings = settings
+        check("모르는 단축키는 넘긴다", !press(kVK_ANSI_J, .command, "j"))
+
+        var copies = 0
+        model.copied = { copies += 1 }
+        let pasteboard = NSPasteboard(name: .init("screenshot-search-self-test"))
+        model.copyText(to: pasteboard)
+        check("글자를 모두 복사한다", (pasteboard.string(forType: .string)?.split(separator: "\n").count ?? 0) > 3 && closed == 1)
+        let shot = model.selected!.shot, line = shot.lines.firstIndex { $0.text.contains("혈당") }!, box = shot.lines[line].box
+        model.pointer(at: CGPoint(x: box.x + 1, y: box.y + 1))
+        check("마우스가 올라간 줄을 안다", model.pointedLine == line)
+        model.copyLine(at: CGPoint(x: box.x + 1, y: box.y + 1), to: pasteboard)
+        check("누른 줄만 복사한다", pasteboard.string(forType: .string) == shot.lines[line].text)
+        model.copyLine(at: CGPoint(x: -50, y: -50), to: pasteboard)
+        check("빈 곳을 누르면 아무 일도 없다", copies == 2 && closed == 2)
+        model.copyImage(to: pasteboard)
+        check("이미지와 파일을 함께 복사한다", pasteboard.data(forType: .png).flatMap(NSImage.init(data:)) != nil
+            && (pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])?.first?.lastPathComponent == shot.url.lastPathComponent && copies == 3)
+        pasteboard.releaseGlobally()
+
+        model.query = "제주 튕김"
+        check("일부 단어만 맞으면 먼저 없다고 말한다", wait { model.answered == model.query } && model.results.isEmpty && model.hidesSomeWords
+            && model.reasons.first == "‘튕김’이 적힌 스크린샷은 없습니다", "\(model.reasons)")
+        model.submit()
+        check("Return을 누르면 보여준다", !model.results.isEmpty && model.selected != nil && closed == 3)
+        model.query = "제주 튕김 "
+        check("검색어가 바뀌면 다시 숨긴다", wait { model.answered == model.query } && model.results.isEmpty)
+
+        model.query = ""
+        check("검색어가 없으면 최근 것을 모두 볼 수 있다", wait { model.showsRecent && !model.results.isEmpty })
+        let shown = model.results.count
+        model.showMore()
+        check("끝까지 내려오면 더 보여준다", wait { model.results.count > shown } && model.results.count == model.status.counts.read, "\(shown) → \(model.results.count)")
+
+        let first = model.selection
+        model.query = "예약"
+        _ = wait { model.answered == "예약" }
+        model.move(by: 1)
+        check("화살표로 고른다", model.selection == model.results[1].id && model.selection != first)
+        model.move(by: -5)
+        check("목록 끝을 넘지 않는다", model.selection == model.results[0].id)
+    }
+
+    // MARK: 그림
+
+    private static func pictures(_ model: SearchModel, _ panel: SearchPanel, _ folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, query, appearance) in [("search", "공복 혈당", NSAppearance.Name.aqua), ("typo", "당근 케잌", .aqua), ("layout", "dhkdlvkdl", .darkAqua),
+                                          ("some-words", "제주 여해 호텔", .aqua), ("some-words-hidden", "제주 여해", .aqua), ("many", "예약", .darkAqua), ("nothing", "없는말입니다", .aqua), ("recent", "", .aqua)] {
+            panel.appearance = NSAppearance(named: appearance)
+            model.query = query
+            var ready = wait { model.answered == query }
+            if name == "some-words" { model.showSomeWords() }
+            ready = ready && wait { model.results.isEmpty || model.images.preview?.shot == model.selection }
+            spin(0.3)
+            (panel.firstResponder as? NSTextView)?.setSelectedRange(NSRange(location: (query as NSString).length, length: 0))
+            check("그림 \(name)", ready && draw(panel, to: folder.appending(path: "\(name).png")), "답한 검색어 ‘\(model.answered ?? "")’")
+        }
+    }
+
+    private static func settingsPictures(_ folder: URL) {
+        guard let library = try? Library(at: nil) else { return check("설정 화면", false) }
+        let settings = SettingsModel(library: library, indexer: Indexer(library: library, reader: Worker(executable: Bundle.main.executableURL!))) {}
+        let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: settings)))
+        spin(0.3)
+        check("그림 settings-first", draw(window, to: folder.appending(path: "settings-first.png")))
+        var isReady = false
+        Task {
+            // 임시 폴더를 쓰면 그 경로에 이 맥 계정의 흔적이 그림으로 남는다. 누구의 것도 아닌 경로를 쓴다.
+            _ = try? await library.addFolder(URL(filePath: "/Users/Shared/스크린샷", directoryHint: .isDirectory))
+            await settings.load()
+            isReady = true
+        }
+        check("설정이 폴더를 보여준다", wait { isReady && settings.folders.count == 1 })
+        spin(0.3)
+        check("그림 settings", draw(window, to: folder.appending(path: "settings.png")))
+    }
+
+    private static func draw(_ window: NSWindow, to file: URL) -> Bool {
+        guard let view = window.contentView else { return false }
+        view.layoutSubtreeIfNeeded()
+        let size = view.bounds.size
+        guard let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2, bitsPerSample: 8,
+                                             samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return false }
+        picture.size = size
+        view.cacheDisplay(in: view.bounds, to: picture)
+        return (try? picture.representation(using: .png, properties: [:])?.write(to: file)) != nil
+    }
+}

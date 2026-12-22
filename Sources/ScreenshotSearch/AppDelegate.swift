@@ -1,0 +1,118 @@
+import AppKit
+import ShotCore
+import SwiftUI
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var model: SearchModel?
+    private var settings: SettingsModel?
+    private var panel: SearchPanel?
+    private var settingsWindow: NSWindow?
+    private var statusItem: NSStatusItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let library = openLibrary() else { return NSApp.terminate(nil) }
+        let indexer = Indexer(library: library, reader: Worker(executable: Bundle.main.executableURL!))
+        let model = SearchModel(library: library)
+        let settings = SettingsModel(library: library, indexer: indexer) { [weak self] in self?.togglePanel() }
+        let panel = SearchPanel(model: model)
+        model.close = { [weak panel] in panel?.close() }
+        model.showSettings = { [weak self] in self?.showSettings() }
+        model.copied = { [weak self] in self?.showCopied() }
+        (self.model, self.settings, self.panel) = (model, settings, panel)
+        makeStatusItem()
+
+        Task {
+            for await status in indexer.updates {
+                model.update(status)
+                settings.status = status
+            }
+        }
+        Task {
+            await settings.load()
+            if settings.folders.isEmpty { showSettings() }
+        }
+    }
+
+    /// 색인은 이미지에서 다시 만들 수 있다. 파일이 깨졌으면 물어보고 새로 만든다.
+    private func openLibrary() -> Library? {
+        // --library <파일>은 자기 색인을 건드리지 않고 시험해 볼 때 쓴다.
+        let place = CommandLine.arguments.firstIndex(of: "--library").flatMap { CommandLine.arguments.dropFirst($0 + 1).first }
+            .map { URL(filePath: $0) } ?? Library.standardLocation
+        do { return try Library(at: place) } catch {
+            let alert = NSAlert()
+            alert.messageText = "색인을 열 수 없습니다"
+            alert.informativeText = "색인을 지우고 새로 만들 수 있습니다. 스크린샷은 그대로 있고, 폴더는 다시 골라야 합니다.\n\n\(error)"
+            alert.addButton(withTitle: "새로 만들기")
+            alert.addButton(withTitle: "종료")
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+            for ending in ["", "-wal", "-shm"] {
+                try? FileManager.default.removeItem(atPath: place.path(percentEncoded: false) + ending)
+            }
+            return try? Library(at: place)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        panel?.open()
+        return false
+    }
+
+    private func togglePanel() {
+        guard let panel else { return }
+        if panel.isVisible { panel.close() } else { panel.open() }
+    }
+
+    // MARK: 메뉴 막대
+
+    private static let icon = NSImage(systemSymbolName: "text.magnifyingglass", accessibilityDescription: "스크린샷 검색")
+
+    private func makeStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = Self.icon
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        statusItem = item
+    }
+
+    /// 복사하면 창이 바로 닫힌다. 바로 ⌘V를 누를 수 있어야 하기 때문이다. 대신 메뉴 막대에서 알린다.
+    private func showCopied() {
+        guard let button = statusItem?.button else { return }
+        button.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "복사했습니다")
+        NSAccessibility.post(element: button, notification: .announcementRequested, userInfo: [.announcement: "복사했습니다", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            button.image = Self.icon
+        }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        menu.addItem(withTitle: "스크린샷 찾기\(settings?.shortcut.label.map { "  \($0)" } ?? "")", action: #selector(openPanel), keyEquivalent: "").target = self
+        let state = NSMenuItem(title: model?.statusLine ?? "", action: nil, keyEquivalent: "")
+        state.isEnabled = false
+        menu.addItem(state)
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "설정…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @objc private func openPanel() { panel?.open() }
+
+    @objc private func showSettings() {
+        guard let settings else { return }
+        panel?.close()
+        if settingsWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: settings)))
+            window.title = "스크린샷 검색 설정"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.isRestorable = false
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.activate()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+}

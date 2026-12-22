@@ -1,0 +1,26 @@
+#!/bin/zsh
+# 올리기 전에 한 번에 확인한다: 시험, 점수, 앱 부품, 네트워크를 쓰지 않는다는 약속.
+set -euo pipefail
+cd ${0:A:h:h}
+mkdir -p .build
+
+# 서로 상관없는 일은 동시에 하고, 하나라도 실패하면 그 기록을 보여주고 멈춘다.
+together() {
+  local -a jobs names; local name command failed=0
+  for name command in "$@"; do ${(z)command} > .build/check-$name.log 2>&1 & jobs+=($!); names+=($name); done
+  for i in {1..$#jobs}; do
+    if wait $jobs[i]; then echo "통과: $names[i]"; else echo "실패: $names[i]"; cat .build/check-$names[i].log; failed=1; fi
+  done
+  return $failed
+}
+together 시험 "./scripts/test.sh" 앱 "./scripts/make-app.sh"
+together 점수 "dist/shotsearch eval" 부품 "dist/ScreenshotSearch.app/Contents/MacOS/ScreenshotSearch --self-test eval .build/pictures"
+cat .build/check-점수.log
+
+for binary in dist/shotsearch dist/ScreenshotSearch.app/Contents/MacOS/ScreenshotSearch; do
+  if nm -u $binary | grep -E '_(socket|connect|getaddrinfo|nw_.*|CFSocket.*|CFStreamCreatePairWithSocket.*|OBJC_CLASS_\$_NSURL(Session|Connection|Download).*|\$s7Network.*)$'; then
+    echo "네트워크를 쓰는 코드가 있습니다: $binary"; exit 1
+  fi
+  if LC_ALL=C grep -aqF "$HOME" $binary; then echo "빌드한 사람의 폴더 경로가 들어 있습니다: $binary"; exit 1; fi
+done
+echo "네트워크 코드와 개인 경로가 없습니다."
