@@ -18,7 +18,7 @@
 
 ## 설치
 
-macOS 26 이상과 Command Line Tools가 필요합니다. Xcode는 없어도 됩니다. M5 맥과 macOS 26.6.2에서만 시험했습니다.
+macOS 26 이상과 Command Line Tools가 필요합니다. Xcode는 없어도 됩니다. M5 맥, macOS 26.6.2, Swift 6.4(SDK 26.5와 27.0)에서만 시험했습니다.
 
 ```bash
 xcode-select --install   # Command Line Tools가 없을 때만
@@ -30,6 +30,16 @@ open /Applications/ScreenshotSearch.app
 ```
 
 처음 켜면 설정 창이 열립니다. 스크린샷이 저장되는 폴더를 고르면 읽기 시작합니다. 한 장에 0.3초쯤 걸리고, 읽는 동안에도 검색할 수 있습니다. 고른 폴더의 하위 폴더는 보지 않습니다.
+
+새 버전으로 바꿀 때는 메뉴 막대에서 앱을 먼저 종료합니다. 켜져 있는 앱 위에 덮어쓰면 앱이 갑자기 꺼질 수 있습니다. 읽은 글자는 그대로 남습니다.
+
+```bash
+git pull
+./scripts/make-app.sh
+rm -r /Applications/ScreenshotSearch.app
+cp -R dist/ScreenshotSearch.app /Applications/
+open /Applications/ScreenshotSearch.app
+```
 
 ## 쓰기
 
