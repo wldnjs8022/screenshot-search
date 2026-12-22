@@ -13,15 +13,19 @@ import ShotCore
     private(set) var selection: SearchResult.ID?
     /// 미리보기에서 마우스가 올라가 있는 줄.
     private(set) var pointedLine: Int?
-    private(set) var problem: String?
+    private(set) var problem: String? { didSet { if let problem { announce(problem) } } }
     private(set) var status = Indexer.Status()
+    /// 목록을 맨 위에서 다시 시작해야 할 때마다 늘어난다.
+    private(set) var round = 0
     let images = ImageStore()
 
     @ObservationIgnored var opened: () -> Void = {}
     @ObservationIgnored var close: () -> Void = {}
     @ObservationIgnored var showSettings: () -> Void = {}
     @ObservationIgnored var copied: () -> Void = {}
-    @ObservationIgnored var isVisible = false
+    /// VoiceOver가 읽을 말. 키보드 초점은 늘 입력 칸에 있어서, 알리지 않으면 결과가 왔는지 무엇을 골랐는지 들을 수 없다.
+    @ObservationIgnored var announce: (String) -> Void = { _ in }
+    @ObservationIgnored var isVisible = false { didSet { if !isVisible { afterAnswer = nil } } }
     @ObservationIgnored private let library: Library
     @ObservationIgnored private var limit = page
     @ObservationIgnored private var choseByHand = false
@@ -29,6 +33,9 @@ import ShotCore
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     /// 마지막으로 검색한 뒤에 이미지가 늘거나 줄었다.
     @ObservationIgnored private var isOutdated = false
+    /// 검색을 새로 시작했고 아직 첫 답이 오지 않았다.
+    @ObservationIgnored private var isFresh = false
+    @ObservationIgnored private var afterAnswer: (() -> Void)?
 
     private static let page = 60
 
@@ -48,7 +55,14 @@ import ShotCore
         limit = Self.page
         choseByHand = false
         showsSomeWords = false
+        afterAnswer = nil
+        isFresh = true
         search()
+    }
+
+    /// 지금 검색어의 답이 온 뒤에 한다. 빨리 치고 바로 Return을 누르면 아직 앞 검색어의 결과가 보이고 있어서, 엉뚱한 것을 열게 된다.
+    func whenAnswered(_ action: @escaping () -> Void) {
+        if isFresh { afterAnswer = action } else { action() }
     }
 
     /// 치는 동안에는 빠른 검색만 하고, 못 찾았으면 잠깐 멈췄을 때 오타를 고쳐 본다.
@@ -67,6 +81,9 @@ import ShotCore
                 show(found, for: query)
             } catch is CancellationError {
             } catch {
+                // 앞 검색어의 결과를 남겨 두면 지금 것으로 알고 열게 된다.
+                (answer, answered, afterAnswer, isFresh) = (SearchResults(), nil, nil, false)
+                select(nil)
                 problem = "검색하지 못했습니다. \(error.localizedDescription)"
             }
         }
@@ -80,6 +97,12 @@ import ShotCore
         // 같은 검색을 새로 고친 것이면 고른 것을 그대로 둔다. 다만 최근 목록에서 아직 고르지 않았으면, 방금 찍은 것을 고른다.
         let keeps = isSame && (choseByHand || !showsRecent) && results.contains { $0.id == selection }
         select(keeps ? selection : results.first?.id)
+        if isFresh {
+            isFresh = false
+            if !keeps { round += 1 }
+            announce(results.isEmpty ? reasons.joined(separator: ". ") : [notice, "\(results.count.formatted())장"].compactMap(\.self).joined(separator: ". "))
+        }
+        if let action = afterAnswer { afterAnswer = nil; action() }
     }
 
     /// 목록 끝까지 내려왔다.
@@ -113,12 +136,14 @@ import ShotCore
     private func select(_ id: SearchResult.ID?) {
         selection = id
         pointedLine = nil
+        problem = nil
         if let shot = selected?.shot { images.showPreview(of: shot) } else { images.clearPreview() }
     }
 
     func choose(_ id: SearchResult.ID) {
         choseByHand = true
         select(id)
+        if let selected { announce("\(String(Excerpt.text(of: selected).characters)), \(TakenDate.text(selected.shot.taken))") }
     }
 
     func move(by step: Int) {
@@ -129,7 +154,7 @@ import ShotCore
     }
 
     /// Return. 보여줄 것이 남아 있으면 먼저 보여준다.
-    func submit() { if hidesSomeWords { showSomeWords() } else { openSelected() } }
+    func submit() { whenAnswered { [self] in if hidesSomeWords { showSomeWords() } else { openSelected() } } }
 
     /// Esc. 검색어가 있으면 비우고, 없으면 닫는다.
     func clearOrClose() { if query.isEmpty { close() } else { query = "" } }
@@ -224,6 +249,7 @@ import ShotCore
             reasons.append(hidesSomeWords ? "모든 단어가 함께 있는 스크린샷은 없습니다" : "찾은 것이 없습니다")
         }
         if status.counts.waiting > 0 { reasons.append("아직 읽지 않은 \(status.counts.waiting.formatted())장은 빠져 있습니다") }
+        else if status.counts.onlyInCloud > 0 { reasons.append("iCloud에만 있어서 읽지 못한 \(status.counts.onlyInCloud.formatted())장은 빠져 있습니다") }
         else if !hidesSomeWords { reasons.append("화면에 적힌 글자로만 찾습니다") }
         return reasons
     }

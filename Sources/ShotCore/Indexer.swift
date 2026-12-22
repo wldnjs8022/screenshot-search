@@ -29,7 +29,7 @@ public actor Indexer {
     private let library: Library
     private let reader: any ImageReader
     private var scanner = FolderScanner()
-    private var watchers: [Int64: FolderWatcher] = [:]
+    private var watchers: [Int64: (path: String, watcher: FolderWatcher)] = [:]
     private var status = Status()
     private var needsScan = false
     private var work: Task<Void, Never>?
@@ -47,9 +47,10 @@ public actor Indexer {
     public func watch() async throws {
         let folders = try await library.folders()
         // 없는 폴더에 걸어 둔 감시는 나중에 폴더가 생겨도 조용할 수 있어서 다시 건다.
-        watchers = watchers.filter { id, _ in folders.contains { $0.id == id } && !status.unreachable.contains(id) }
+        watchers = watchers.filter { id, old in folders.contains { $0.id == id && $0.path == old.path } && !status.unreachable.contains(id) }
         for folder in folders where watchers[folder.id] == nil {
-            watchers[folder.id] = FolderWatcher(path: folder.path) { [weak self] in Task { await self?.scan() } }
+            guard let watcher = FolderWatcher(path: folder.path, changed: { [weak self] in Task { await self?.scan() } }) else { continue }
+            watchers[folder.id] = (folder.path, watcher)
         }
         scan()
     }

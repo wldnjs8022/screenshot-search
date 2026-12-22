@@ -263,6 +263,22 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
         #expect(try await library.counts().waiting == 1)
     }
 
+    /// 폴더를 옮기고 다시 골랐을 때. 새 폴더로 넣으면 읽어 둔 글자가 모두 사라지고 처음부터 다시 읽는다.
+    @Test func movingAFolderKeepsItsTexts() async throws {
+        let (library, folder) = try await makeLibrary(["요금 안내", "배송 조회"])
+        let place = URL(filePath: "/가짜/옮긴 곳", directoryHint: .isDirectory)
+        try await library.moveFolder(folder, to: place)
+        #expect(try await library.folders().map(\.path) == [place.path(percentEncoded: false)])
+        #expect(try await library.search("요금").results.first?.shot.url == place.appending(path: "0.png"))
+        #expect(try await !library.reconcile(folder: folder, with: [stamp("0.png", file: 1), stamp("1.png", file: 2)]), "파일이 같으면 바뀐 것이 없다")
+
+        // 이미 목록에 있는 폴더로 옮기면 하나로 합친다.
+        let other = try await library.addFolder(URL(filePath: "/가짜/다른 곳", directoryHint: .isDirectory))
+        try await library.moveFolder(folder, to: other.url)
+        #expect(try await library.folders() == [other])
+        #expect(try await library.counts().total == 0)
+    }
+
     @Test func removingAFolderForgetsItsText() async throws {
         let (library, folder) = try await makeLibrary(["요금 안내"])
         try await library.removeFolder(folder)

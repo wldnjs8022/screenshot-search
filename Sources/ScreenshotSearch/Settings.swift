@@ -32,7 +32,8 @@ import SwiftUI
 
     // MARK: 폴더
 
-    func chooseFolder() {
+    /// `old`를 주면 그 폴더의 자리를 바꾼다. 옮기거나 이름을 바꾼 폴더를 다시 고를 때다.
+    func chooseFolder(replacing old: Folder? = nil) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -41,12 +42,19 @@ import SwiftUI
         panel.prompt = "이 폴더 읽기"
         NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { await change { try await self.add(url) } }
+        Task { await use(url, replacing: old) }
+    }
+
+    func use(_ url: URL, replacing old: Folder? = nil) async {
+        await change { if let old { try await self.library.moveFolder(old.id, to: url) } else { try await self.add(url) } }
     }
 
     /// 스크린샷만 넣는다. 스크린샷으로 보이는 것이 하나도 없는 폴더면, 다른 방법으로 모은 것으로 보고 모두 넣는다.
     private func add(_ url: URL) async throws {
-        let count = try await indexer.count(in: url.path(percentEncoded: false))
+        // 이미 있는 폴더면 골라 둔 것을 그대로 둔다. 바꾸면 스크린샷이 아닌 이미지에서 읽은 글자가 모두 지워진다.
+        let path = url.standardizedFileURL.path(percentEncoded: false)
+        if try await library.folders().contains(where: { $0.path == path }) { return }
+        let count = try await indexer.count(in: path)
         try await library.addFolder(url, includingEveryImage: count.screenshots == 0 && count.images > 0)
     }
 
@@ -66,7 +74,9 @@ import SwiftUI
 
     private func change(_ body: () async throws -> Void) async {
         problem = nil
-        do { try await body() } catch { problem = "바꾸지 못했습니다. \(error.localizedDescription)" }
+        do { try await body() } catch let error as CocoaError where error.code == .fileReadNoPermission {
+            problem = "이 폴더를 열 권한이 없습니다. 시스템 설정 > 개인정보 보호 및 보안 > 파일 및 폴더에서 허용해 주세요."
+        } catch { problem = "바꾸지 못했습니다. \(error.localizedDescription)" }
         // 중간에 실패했어도 이미 바뀐 것은 화면에 맞춘다.
         do {
             folders = try await library.folders()
@@ -99,7 +109,12 @@ import SwiftUI
             if atLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             problem = nil
         } catch {
-            problem = "로그인 설정을 바꾸지 못했습니다. 앱을 응용 프로그램 폴더로 옮긴 뒤 다시 해 보세요."
+            problem = "로그인 설정을 바꾸지 못했습니다. \(error.localizedDescription)"
+        }
+        // 시스템 설정에서 꺼 둔 적이 있으면 거기서만 다시 켤 수 있다.
+        if atLogin, SMAppService.mainApp.status == .requiresApproval {
+            problem = "시스템 설정 > 일반 > 로그인 항목에서 허용해 주세요."
+            SMAppService.openSystemSettingsLoginItems()
         }
         opensAtLogin = SMAppService.mainApp.status == .enabled
     }
@@ -113,9 +128,9 @@ struct SettingsView: View {
             Section {
                 ForEach(model.folders) { FolderRow(folder: $0, model: model) }
                 if model.folders.isEmpty {
-                    Button("스크린샷 폴더 고르기…", action: model.chooseFolder).buttonStyle(.borderedProminent)
+                    Button("스크린샷 폴더 고르기…") { model.chooseFolder() }.buttonStyle(.borderedProminent)
                 } else {
-                    Button("폴더 추가…", action: model.chooseFolder)
+                    Button("폴더 추가…") { model.chooseFolder() }
                 }
             } header: {
                 Text("폴더")
@@ -171,7 +186,7 @@ private struct FolderRow: View {
             if model.status.unreachable.contains(folder.id) {
                 HStack {
                     Text("열 수 없습니다. 전에 읽은 글자는 그대로 있습니다.").foregroundStyle(.red)
-                    Button("다시 고르기…", action: model.chooseFolder)
+                    Button("다시 고르기…") { model.chooseFolder(replacing: folder) }
                 }
             } else {
                 Picker("찾을 이미지", selection: Binding { folder.includesEveryImage } set: { model.include(everyImage: $0, in: folder) }) {

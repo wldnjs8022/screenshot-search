@@ -2,6 +2,15 @@ import AppKit
 import ShotCore
 import SwiftUI
 
+/// 메뉴가 없는 앱이라 ⌘W를 직접 받는다.
+final class SettingsWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.keyCode == 13, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else { return super.performKeyEquivalent(with: event) }
+        close()
+        return true
+    }
+}
+
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var model: SearchModel?
     private var settings: SettingsModel?
@@ -23,6 +32,7 @@ import SwiftUI
         model.close = { [weak panel] in panel?.close() }
         model.showSettings = { [weak self] in self?.showSettings() }
         model.copied = { [weak self] in self?.showCopied() }
+        model.announce = { [weak self, weak panel] text in if let panel { self?.announce(text, from: panel) } }
         (self.model, self.settings, self.panel) = (model, settings, panel)
         makeStatusItem()
 
@@ -92,11 +102,15 @@ import SwiftUI
     private func showCopied() {
         guard let button = statusItem?.button else { return }
         button.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "복사했습니다")
-        NSAccessibility.post(element: button, notification: .announcementRequested, userInfo: [.announcement: "복사했습니다", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        announce("복사했습니다", from: button)
         Task {
             try? await Task.sleep(for: .seconds(1.2))
             button.image = Self.icon
         }
+    }
+
+    private func announce(_ text: String, from element: Any) {
+        NSAccessibility.post(element: element, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -116,7 +130,7 @@ import SwiftUI
         guard let settings else { return }
         panel?.close()
         if settingsWindow == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: settings)))
+            let window = SettingsWindow(contentViewController: NSHostingController(rootView: SettingsView(model: settings)))
             window.title = "스크린샷 검색 설정"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false

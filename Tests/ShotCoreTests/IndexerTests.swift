@@ -190,6 +190,22 @@ private struct Setup {
         #expect(await setup.status().unreachable.isEmpty)
     }
 
+    @Test func watchesTheNewPlaceOfAMovedFolder() async throws {
+        let setup = try await Setup(), files = FileManager.default
+        let parent = try TemporaryFolder(), place = parent.file("옮긴 곳")
+        try setup.write("a.png", "요금 안내")
+        try await setup.indexer.watch()
+        #expect(try await setup.wait { try await setup.names("요금") == ["a.png"] })
+        try files.moveItem(at: setup.folder.url, to: place)
+        try await setup.library.moveFolder(try await setup.library.folders()[0].id, to: place)
+        try await setup.indexer.watch()
+        await setup.indexer.waitUntilDone()
+        try Data("배송 조회".utf8).write(to: place.appending(path: "b.png"))
+        #expect(try await setup.wait { try await setup.names("배송") == ["b.png"] })
+        #expect(try await setup.names("요금") == ["a.png"])
+        #expect(await setup.reader.read == ["a.png", "b.png"], "전에 읽은 것은 다시 읽지 않는다")
+    }
+
     @Test func tellsWhenOnlyANameChanged() async throws {
         let setup = try await Setup()
         try setup.write("a.png", "요금 안내")

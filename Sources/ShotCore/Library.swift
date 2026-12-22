@@ -129,6 +129,13 @@ public actor Library {
         return try folders().first { $0.path == path }!
     }
 
+    /// 옮기거나 이름을 바꾼 폴더를 다시 골랐다. 자리만 바꾸고 읽어 둔 글자는 그대로 둔다. 파일이 같으면 다시 읽지 않는다.
+    public func moveFolder(_ id: Int64, to url: URL) throws {
+        let path = url.standardizedFileURL.path(percentEncoded: false)
+        if try folders().contains(where: { $0.path == path && $0.id != id }) { return try removeFolder(id) }
+        try database.run("UPDATE folder SET path = ?2 WHERE id = ?1", .integer(id), .text(path))
+    }
+
     public func removeFolder(_ id: Int64) throws {
         try database.run("DELETE FROM folder WHERE id = ?1", .integer(id))
         try clean()
@@ -182,7 +189,7 @@ public actor Library {
             for (item, file) in changed {
                 try database.run("DELETE FROM reading WHERE shot = ?1", .integer(item.id))
                 try database.run("""
-                    UPDATE shot SET file = ?2, size = ?3, modified = ?4, taken = ?5, state = ?6, attempts = 0 WHERE id = ?1
+                    UPDATE shot SET file = ?2, size = ?3, modified = ?4, taken = ?5, state = ?6, attempts = 0, width = 0, height = 0 WHERE id = ?1
                     """, .integer(item.id), .integer(file.file), .integer(file.size), .real(file.modified), .real(file.taken),
                     .integer((file.isOnlyInCloud ? State.onlyInCloud : .waiting).rawValue))
             }

@@ -19,12 +19,20 @@ struct SearchView: View {
                 Divider()
                 PreviewPane(model: model)
             }
+            .background { StillArea() }
             Divider()
             Footer(model: model)
         }
         .background(.regularMaterial)
         .ignoresSafeArea()
     }
+}
+
+/// 창은 바탕을 끌어서 옮길 수 있다. 결과와 미리보기에서는 창 대신 이미지를 끌 수 있게 그것을 막는다.
+private struct StillArea: NSViewRepresentable {
+    final class Still: NSView { override var mouseDownCanMoveWindow: Bool { false } }
+    func makeNSView(context: Context) -> Still { Still() }
+    func updateNSView(_ view: Still, context: Context) {}
 }
 
 private struct ResultList: View {
@@ -48,6 +56,7 @@ private struct ResultList: View {
                     ScrollView {
                         LazyVStack(spacing: 2) { rows }.padding(8)
                     }
+                    .id(model.round)
                     .onChange(of: model.selection) { _, id in if let id { scroll.scrollTo(id) } }
                 }
             }

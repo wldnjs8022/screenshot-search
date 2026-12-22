@@ -68,12 +68,12 @@ final class SearchPanel: NSPanel, NSWindowDelegate {
         }
         let editor = firstResponder as? NSTextView
         switch command {
-        case .open: model.openSelected()
-        case .reveal: model.revealSelected()
+        case .open: model.whenAnswered(model.openSelected)
+        case .reveal: model.whenAnswered(model.revealSelected)
         case .copy:
             // 검색어를 드래그해 골랐으면 그 글자를 복사한다.
-            if let editor, editor.selectedRange().length > 0, editor.selectedRange().length < (editor.string as NSString).length || model.selected == nil { editor.copy(nil) } else { model.copyImage() }
-        case .copyText: model.copyText()
+            if let editor, editor.selectedRange().length > 0, editor.selectedRange().length < (editor.string as NSString).length || model.selected == nil { editor.copy(nil) } else { model.whenAnswered { [model] in model.copyImage() } }
+        case .copyText: model.whenAnswered { [model] in model.copyText() }
         case .settings: model.showSettings()
         case .close: close()
         case .selectAll: editor?.selectAll(nil)
@@ -187,6 +187,13 @@ final class ComposingEditor: NSTextView {
     override func unmarkText() {
         super.unmarkText()
         changed?(string)
+    }
+
+    /// 아주 긴 글을 붙이면 AppKit이 한 줄로 펴느라 오래 멈춘다. 검색은 어차피 앞부분만 본다.
+    override func readSelection(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard let text = pasteboard.string(forType: .string), text.utf16.count > 1_000 else { return super.readSelection(from: pasteboard, type: type) }
+        insertText(String(text.prefix(1_000).map { $0.isNewline ? " " : $0 }), replacementRange: selectedRange())
+        return true
     }
 }
 

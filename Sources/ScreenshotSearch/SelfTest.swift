@@ -27,9 +27,10 @@ import SwiftUI
         }
         composing(model, panel)
         commands(model, panel)
+        hurrying(model, panel)
         arriving()
         pictures(model, panel, output)
-        settingsPictures(output)
+        settingsWindow(output)
 
         check("창을 띄우지 않았다", NSApp.windows.allSatisfy { !$0.isVisible } && !NSApp.isActive)
         print(failures == 0 ? "모두 통과" : "실패 \(failures)개")
@@ -157,6 +158,65 @@ import SwiftUI
         check("목록 끝을 넘지 않는다", model.selection == model.results[0].id)
     }
 
+    // MARK: 서두를 때와 VoiceOver
+
+    private static func hurrying(_ model: SearchModel, _ panel: SearchPanel) {
+        model.query = "공복 혈당"
+        _ = wait { model.answered == "공복 혈당" }
+        let earlier = model.selection
+        var chosen: SearchResult.ID?
+        model.query = "당근"
+        model.whenAnswered { chosen = model.selection }
+        check("답이 오기 전에 누른 것은 답이 온 뒤에 한다", chosen == nil && wait { chosen != nil } && chosen != earlier && chosen == model.results.first?.id)
+        model.query = "제주 튕김"
+        model.submit()
+        check("답이 오기 전에 누른 Return도 뜻대로 된다", wait { !model.results.isEmpty && model.answered == "제주 튕김" } && model.showsSomeWords)
+
+        var heard: [String] = []
+        let announce = model.announce
+        model.announce = { heard.append($0) }
+        defer { model.announce = announce }
+        model.query = "예약"
+        _ = wait { model.answered == "예약" }
+        model.move(by: 1)
+        check("결과와 고른 것을 소리로 알린다", heard.count == 2 && heard[0] == "\(model.results.count)장" && heard[1].contains("예약"), "\(heard)")
+        heard = []
+        model.query = "공복 혈닥"
+        _ = wait { model.answered == "공복 혈닥" }
+        check("다르게 찾았으면 그것도 알린다", heard.first?.hasPrefix("‘공복 혈닥’ 대신 ‘공복 혈당’으로 찾았습니다. ") == true, "\(heard)")
+
+        // 목록은 새로 찾을 때만 맨 위로 돌아간다. 창을 다시 열어 골라 둔 것이 남아 있으면 그 자리에 둔다.
+        model.query = "예약"
+        _ = wait { model.answered == "예약" }
+        let round = model.round
+        model.move(by: 2)
+        let third = model.selection
+        model.restart()
+        var isDone = false
+        model.whenAnswered { isDone = true }
+        check("창을 다시 열어도 고른 것이 남아 있다", wait { isDone } && model.selection == third && model.round == round)
+        model.query = "예약 "
+        check("새로 찾으면 맨 위에서 시작한다", wait { model.answered == "예약 " } && model.round == round + 1 && model.selection == model.results.first?.id)
+
+        model.query = ""
+        spin(0.05)
+        guard let editor = panel.firstResponder as? NSTextView else { return check("입력 칸", false) }
+        let pasteboard = NSPasteboard(name: .init("screenshot-search-self-test"))
+        defer { pasteboard.releaseGlobally() }
+        for (text, expected) in [("비밀번호\n찾기", 7), (String(repeating: "아주 긴 글\n", count: 200_000), 1_000)] {
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            editor.selectAll(nil)
+            let start = ContinuousClock.now
+            _ = editor.readSelection(from: pasteboard, type: .string)
+            spin(0.02)
+            let time = ContinuousClock.now - start
+            check("붙여 넣기 \(text.count.formatted())자", model.query.count == expected && !model.query.contains(where: \.isNewline) && time < .seconds(1), "\(model.query.count)자, \(time)")
+        }
+        model.query = ""
+        _ = wait { model.answered == "" }
+    }
+
     // MARK: 새로 찍은 것
 
     /// 창이 떠 있는 동안 찍은 것이 목록에 들어오고, 다 읽으면 글자도 보이는지. 두 소식은 1초 안에 잇따라 온다.
@@ -210,10 +270,10 @@ import SwiftUI
         }
     }
 
-    private static func settingsPictures(_ folder: URL) {
+    private static func settingsWindow(_ folder: URL) {
         guard let library = try? Library(at: nil) else { return check("설정 화면", false) }
         let settings = SettingsModel(library: library, indexer: Indexer(library: library, reader: Worker(executable: Bundle.main.executableURL!))) {}
-        let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: settings)))
+        let window = SettingsWindow(contentViewController: NSHostingController(rootView: SettingsView(model: settings)))
         spin(0.3)
         check("그림 settings-first", draw(window, to: folder.appending(path: "settings-first.png")))
         var isReady = false
@@ -226,6 +286,30 @@ import SwiftUI
         check("설정이 폴더를 보여준다", wait { isReady && settings.folders.count == 1 })
         spin(0.3)
         check("그림 settings", draw(window, to: folder.appending(path: "settings.png")))
+        isReady = false
+        Task {
+            do { try await folders(settings, library) } catch { check("폴더 바꾸기", false, "\(error)") }
+            isReady = true
+        }
+        _ = wait { isReady }
+    }
+
+    private static func folders(_ settings: SettingsModel, _ library: Library) async throws {
+        let parent = FileManager.default.temporaryDirectory.appending(path: "screenshot-search-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        func make(_ name: String, permissions: Int = 0o755) throws -> URL {
+            let folder = parent.appending(path: name, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: permissions])
+            return folder
+        }
+        let old = settings.folders[0], new = try make("옮긴 곳"), locked = try make("잠긴 곳", permissions: 0)
+        try await library.addFolder(old.url, includingEveryImage: true)
+        await settings.use(old.url)
+        check("같은 폴더를 다시 골라도 ‘모든 이미지’가 남는다", settings.folders.map(\.includesEveryImage) == [true])
+        await settings.use(new, replacing: old)
+        check("옮긴 폴더를 다시 고르면 자리만 바뀐다", settings.folders.map(\.id) == [old.id] && settings.folders[0].path == new.path(percentEncoded: false) && settings.problem == nil)
+        await settings.use(locked)
+        check("열 수 없는 폴더는 까닭을 말한다", settings.problem?.contains("권한") == true && settings.folders.count == 1, settings.problem ?? "")
     }
 
     private static func draw(_ window: NSWindow, to file: URL) -> Bool {
