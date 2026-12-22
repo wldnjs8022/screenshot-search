@@ -3,10 +3,12 @@ import Foundation
 /// 스크린샷 목록과 거기서 읽은 글자를 보관하고 검색한다. 파일 하나(SQLite)에 모두 들어 있다.
 ///
 /// 읽은 글자에는 비밀번호나 계좌번호가 있을 수 있다. 그래서 파일은 내 계정만 읽을 수 있게 만들고,
-/// 지운 내용은 파일 안에서도 덮어쓴다.
+/// 지운 내용은 파일 안에서도 없앤다.
 public actor Library {
-    private let database: Database
-    private var needsCleaning = false
+    private let url: URL?
+    private let waiting: Int32
+    private var database: Database
+    private var needsCleaning = true
     /// 표의 모양이나 글자를 다듬는 규칙(`SearchText`, `Hangul.keys`)이 바뀌면 올린다. 이미지를 다시 읽지 않고 색인만 새로 만든다.
     private static let version: Int64 = 2
     /// 읽는 방법이 바뀌면 올린다. 낮은 숫자로 읽어 둔 이미지는 다음에 열 때 다시 읽는다.
@@ -26,8 +28,15 @@ public actor Library {
 
     /// 다른 프로세스가 색인을 쓰고 있으면 `waiting`밀리초까지 기다린다.
     init(at url: URL?, waiting: Int32) throws {
-        if let url { try Self.prepareFile(at: url) }
-        database = try Database(path: url?.path(percentEncoded: false) ?? ":memory:", waiting: waiting)
+        (self.url, self.waiting) = (url, waiting)
+        database = try Self.open(url, waiting: waiting)
+        // 지우는 도중에 앱이 꺼졌을 수 있다. 파일을 처음부터 끝까지 읽으므로 깨진 곳이 있으면 여기서 드러난다.
+        needsCleaning = try !Self.clean(database)
+    }
+
+    private static func open(_ url: URL?, waiting: Int32) throws -> Database {
+        if let url { try prepareFile(at: url) }
+        let database = try Database(path: url?.path(percentEncoded: false) ?? ":memory:", waiting: waiting)
         try database.execute("""
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
@@ -36,9 +45,13 @@ public actor Library {
             PRAGMA temp_store = MEMORY;
             PRAGMA cache_size = -32000;
             """)
-        try Self.createTables(in: database)
-        // 지우는 도중에 앱이 꺼졌을 수 있다.
-        needsCleaning = try Self.clean(database)
+        try createTables(in: database)
+        return database
+    }
+
+    /// 색인 파일을 지운다. 이미지에서 다시 만들 수 있다.
+    public static func remove(at url: URL) {
+        for ending in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path(percentEncoded: false) + ending) }
     }
 
     private static func prepareFile(at url: URL) throws {
@@ -60,9 +73,11 @@ public actor Library {
 
     private static func createTables(in database: Database) throws {
         let found = try database.rows("PRAGMA user_version") { $0.integer(0) }.first ?? 0
-        guard found <= version else { throw DatabaseError(code: 0, message: "더 새로운 앱이 만든 색인입니다.") }
+        guard found <= version else { throw DatabaseError(code: DatabaseError.newerApp, message: "더 새로운 앱이 만든 색인입니다.") }
+        // 한 줄씩 지우면 1만 장에 1분 가까이 걸리고, 그동안 앱이 뜨지 않는다.
+        if found < version { try database.execute("DROP TABLE IF EXISTS words") }
         try database.execute("""
-            BEGIN;
+            BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS folder(
               id INTEGER PRIMARY KEY,
               path TEXT NOT NULL UNIQUE,
@@ -100,7 +115,6 @@ public actor Library {
             """)
         if found < version {
             try database.transaction {
-                try database.run("DELETE FROM words")
                 for (shot, text) in try database.rows("SELECT shot, text FROM reading", [], { ($0.integer(0), $0.text(1) ?? "") }) {
                     try database.run("INSERT INTO words(rowid, keys) VALUES(?1, ?2)", .integer(shot), .text(indexed(text)))
                 }
@@ -120,9 +134,20 @@ public actor Library {
         }
     }
 
+    /// 목록에 있는 폴더면 준다. 대소문자를 다르게 적었거나 심볼릭 링크로 적었어도 같은 폴더로 본다.
+    public func folder(at url: URL) throws -> Folder? {
+        let path = url.standardizedFileURL.path(percentEncoded: false)
+        return try folders().first { $0.path == path || Self.isSameFolder($0.path, path) }
+    }
+
+    private static func isSameFolder(_ one: String, _ two: String) -> Bool {
+        var first = stat(), second = stat()
+        return stat(one, &first) == 0 && stat(two, &second) == 0 && first.st_dev == second.st_dev && first.st_ino == second.st_ino
+    }
+
     @discardableResult
     public func addFolder(_ url: URL, includingEveryImage: Bool = false) throws -> Folder {
-        let path = url.standardizedFileURL.path(percentEncoded: false)
+        let path = try folder(at: url)?.path ?? url.standardizedFileURL.path(percentEncoded: false)
         try database.run("""
             INSERT INTO folder(path, every_image) VALUES(?1, ?2)
             ON CONFLICT(path) DO UPDATE SET every_image = excluded.every_image
@@ -132,37 +157,53 @@ public actor Library {
 
     /// 옮기거나 이름을 바꾼 폴더를 다시 골랐다. 자리만 바꾸고 읽어 둔 글자는 그대로 둔다. 파일이 같으면 다시 읽지 않는다.
     public func moveFolder(_ id: Int64, to url: URL) throws {
-        let path = url.standardizedFileURL.path(percentEncoded: false)
-        if try folders().contains(where: { $0.path == path && $0.id != id }) { return try removeFolder(id) }
-        try database.run("UPDATE folder SET path = ?2 WHERE id = ?1", .integer(id), .text(path))
+        if let same = try folder(at: url), same.id != id { return try removeFolder(id) }
+        try database.run("UPDATE folder SET path = ?2 WHERE id = ?1", .integer(id), .text(url.standardizedFileURL.path(percentEncoded: false)))
     }
 
     public func removeFolder(_ id: Int64) throws {
-        try database.run("DELETE FROM folder WHERE id = ?1", .integer(id))
+        try database.transaction {
+            try erase(try files(in: id).count) { try database.run("DELETE FROM folder WHERE id = ?1", .integer(id)) }
+        }
         try clean()
     }
 
     // MARK: 파일 맞추기
+
+    private struct Known { var id: Int64; var stamp: FileStamp; var state: State }
+
+    private func known(in folder: Int64) throws -> [Known] {
+        try database.rows("SELECT id, path, file, size, modified, taken, state FROM shot WHERE folder = ?1", [.integer(folder)]) {
+            Known(id: $0.integer(0),
+                  stamp: FileStamp(path: $0.text(1) ?? "", file: $0.integer(2), size: $0.integer(3), modified: $0.real(4), taken: $0.real(5)),
+                  state: State(rawValue: $0.integer(6)) ?? .waiting)
+        }
+    }
+
+    /// 목록에 있는 파일.
+    public func files(in folder: Int64) throws -> [FileStamp] { try known(in: folder).map(\.stamp) }
 
     /// 폴더의 지금 모습과 비교해, 새 파일은 넣고 없어진 파일은 지운다. 이름만 바뀐 파일은 다시 읽지 않는다.
     /// 바뀐 것이 있으면 true.
     @discardableResult
     public func reconcile(folder: Int64, with files: [FileStamp]) throws -> Bool {
         if needsCleaning { try clean() }
-        struct Known { var id: Int64; var stamp: FileStamp; var state: State }
-        let known = try database.rows("SELECT id, path, file, size, modified, taken, state FROM shot WHERE folder = ?1", [.integer(folder)]) {
-            Known(id: $0.integer(0),
-                  stamp: FileStamp(path: $0.text(1) ?? "", file: $0.integer(2), size: $0.integer(3), modified: $0.real(4), taken: $0.real(5)),
-                  state: State(rawValue: $0.integer(6)) ?? .waiting)
-        }
+        // 견주는 것부터 트랜잭션 안에서 한다. 앱이 두 개 켜져 있으면 그 사이에 다른 쪽이 같은 파일을 넣을 수 있다.
+        let (hasChanged, hasErased) = try database.transaction { try update(folder, to: files) }
+        if hasErased { try clean() }
+        return hasChanged
+    }
+
+    private func update(_ folder: Int64, to files: [FileStamp]) throws -> (hasChanged: Bool, hasErased: Bool) {
         var unseen: [String: Known] = [:]
-        for item in known { unseen[item.stamp.path] = item }
+        for item in try known(in: folder) { unseen[item.stamp.path] = item }
         var new: [FileStamp] = []
         var changed: [(Known, FileStamp)] = []
 
         for file in files {
             guard let item = unseen.removeValue(forKey: file.path) else { new.append(file); continue }
-            let sameContent = item.stamp.size == file.size && item.stamp.modified == file.modified && item.stamp.file == file.file
+            // iCloud에만 있는 파일은 다시 읽을 수 없으므로, 파일 번호만 달라졌으면 읽어 둔 글자를 버리지 않는다.
+            let sameContent = item.stamp.size == file.size && item.stamp.modified == file.modified && (item.stamp.file == file.file || file.isOnlyInCloud)
             let cloudChanged = (item.state == .onlyInCloud) != file.isOnlyInCloud && item.state != .read
             if !sameContent || cloudChanged { changed.append((item, file)) }
         }
@@ -177,32 +218,32 @@ public actor Library {
             gone[file.file] = nil
             return true
         }
-        guard !new.isEmpty || !changed.isEmpty || !renamed.isEmpty || !unseen.isEmpty else { return false }
+        let hasErased = !unseen.isEmpty || !changed.isEmpty
+        guard !new.isEmpty || !renamed.isEmpty || hasErased else { return (false, false) }
 
-        try database.transaction {
+        try erase(unseen.count + changed.count) {
             for item in unseen.values { try database.run("DELETE FROM shot WHERE id = ?1", .integer(item.id)) }
-            // 서로 이름을 물려받은 경우에도 겹치지 않게 두 번에 나눠 바꾼다. 파일 이름에는 /가 들어갈 수 없으므로 진짜 이름과 겹치지 않는다.
-            for (id, _) in renamed { try database.run("UPDATE shot SET path = ?2 WHERE id = ?1", .integer(id), .text("/\(id)")) }
-            // 읽기 직전에 이름이 바뀌었으면 파일을 찾지 못해 포기했을 수 있다. 새 이름으로 다시 읽는다.
-            for (id, path) in renamed {
-                try database.run("UPDATE shot SET path = ?2, attempts = 0, state = CASE state WHEN 2 THEN 0 ELSE state END WHERE id = ?1", .integer(id), .text(path))
-            }
-            for (item, file) in changed {
-                try database.run("DELETE FROM reading WHERE shot = ?1", .integer(item.id))
-                try database.run("""
-                    UPDATE shot SET file = ?2, size = ?3, modified = ?4, taken = ?5, state = ?6, attempts = 0, width = 0, height = 0 WHERE id = ?1
-                    """, .integer(item.id), .integer(file.file), .integer(file.size), .real(file.modified), .real(file.taken),
-                    .integer((file.isOnlyInCloud ? State.onlyInCloud : .waiting).rawValue))
-            }
-            for file in new {
-                try database.run("""
-                    INSERT INTO shot(folder, path, file, size, modified, taken, state) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                    """, .integer(folder), .text(file.path), .integer(file.file), .integer(file.size), .real(file.modified), .real(file.taken),
-                    .integer((file.isOnlyInCloud ? State.onlyInCloud : .waiting).rawValue))
-            }
+            for (item, _) in changed { try database.run("DELETE FROM reading WHERE shot = ?1", .integer(item.id)) }
         }
-        if !unseen.isEmpty || !changed.isEmpty { try clean() }
-        return true
+        // 서로 이름을 물려받은 경우에도 겹치지 않게 두 번에 나눠 바꾼다. 파일 이름에는 /가 들어갈 수 없으므로 진짜 이름과 겹치지 않는다.
+        for (id, _) in renamed { try database.run("UPDATE shot SET path = ?2 WHERE id = ?1", .integer(id), .text("/\(id)")) }
+        // 읽기 직전에 이름이 바뀌었으면 파일을 찾지 못해 포기했을 수 있다. 새 이름으로 다시 읽는다.
+        for (id, path) in renamed {
+            try database.run("UPDATE shot SET path = ?2, attempts = 0, state = CASE state WHEN 2 THEN 0 ELSE state END WHERE id = ?1", .integer(id), .text(path))
+        }
+        for (item, file) in changed {
+            try database.run("""
+                UPDATE shot SET file = ?2, size = ?3, modified = ?4, taken = ?5, state = ?6, attempts = 0, width = 0, height = 0 WHERE id = ?1
+                """, .integer(item.id), .integer(file.file), .integer(file.size), .real(file.modified), .real(file.taken),
+                .integer((file.isOnlyInCloud ? State.onlyInCloud : .waiting).rawValue))
+        }
+        for file in new {
+            try database.run("""
+                INSERT INTO shot(folder, path, file, size, modified, taken, state) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                """, .integer(folder), .text(file.path), .integer(file.file), .integer(file.size), .real(file.modified), .real(file.taken),
+                .integer((file.isOnlyInCloud ? State.onlyInCloud : .waiting).rawValue))
+        }
+        return (true, hasErased)
     }
 
     // MARK: 읽을 것
@@ -276,20 +317,44 @@ public actor Library {
 
     /// 읽은 글자와 폴더 설정을 모두 지운다. 폴더를 남기면 곧바로 다시 읽게 되어 지운 뜻이 없다.
     public func deleteEverything() throws {
-        try database.run("DELETE FROM folder")
-        try clean()
-        try database.execute("VACUUM")
-        try clean()
+        do {
+            try database.transaction { try erase(.max) { try database.run("DELETE FROM folder") } }
+            try clean()
+        } catch let error as DatabaseError where error.isDamage {
+            // 깨진 파일에서는 지울 수도 없다. 파일째 지우고 새로 만든다.
+            guard let url else { throw error }
+            database = try Database(path: ":memory:")
+            Self.remove(at: url)
+            database = try Self.open(url, waiting: waiting)
+            needsCleaning = false
+        }
         // 지웠다고 말해 놓고 파일에 남아 있으면 안 된다.
         if needsCleaning { throw DatabaseError(code: 5, message: "다른 프로그램이 색인을 쓰고 있어서 글자가 아직 파일에 남아 있습니다. 그 프로그램을 끄고 다시 지워 주세요.") }
     }
 
-    /// 지운 내용이 WAL 파일에 남지 않게 본 파일로 옮기고 비운다.
-    /// 다른 프로세스가 읽는 중이면 못 비운다. 그때는 다음에 이미지를 맞출 때 다시 한다.
-    private func clean() throws { needsCleaning = try Self.clean(database) }
+    /// 글쇠 색인에서 한 장씩 흔적 없이 지우면 한 장에 몇 ms씩 걸려서, 몇천 장이면 그동안 검색이 멈춘다.
+    /// 많이 지울 때는 지웠다고 표시만 해 두고 색인을 한 번에 다시 짠다. 트랜잭션 안에서 부르고, 끝나면 `clean`을 부른다.
+    private func erase(_ count: Int, _ body: () throws -> Void) throws {
+        guard count > 100 else { return try body() }
+        try database.execute("INSERT INTO words(words, rank) VALUES('secure-delete', 0)")
+        try body()
+        try database.execute("INSERT INTO words(words) VALUES('optimize'); INSERT INTO words(words, rank) VALUES('secure-delete', 1)")
+    }
 
+    /// 지운 내용이 파일에 남지 않게 한다. 못 했으면 다음에 폴더를 훑을 때 다시 한다.
+    private func clean() throws {
+        needsCleaning = true
+        needsCleaning = try !Self.clean(database)
+    }
+
+    /// SQLite는 지운 자리를 덮어쓰지만, 쪽을 나눌 때 옮기고 남은 사본은 덮어쓰지 않는다. 그래서 파일을 통째로 새로 쓴다. 1만 장에 0.1초쯤 걸린다.
+    /// 다른 프로그램이 쓰는 중이거나 디스크가 꽉 찼으면 못 하고 false를 준다. 파일이 깨졌으면 오류를 낸다.
     private static func clean(_ database: Database) throws -> Bool {
-        try database.rows("PRAGMA wal_checkpoint(TRUNCATE)") { $0.integer(0) != 0 }.first ?? false
+        do {
+            try database.execute("VACUUM")
+            // WAL 파일의 내용을 본 파일로 옮기고 비운다.
+            return try database.rows("PRAGMA wal_checkpoint(TRUNCATE)") { $0.integer(0) == 0 }.first ?? false
+        } catch let error as DatabaseError where !error.isDamage { return false }
     }
 
     // MARK: 검색

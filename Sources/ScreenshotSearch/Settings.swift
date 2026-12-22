@@ -52,9 +52,8 @@ import SwiftUI
     /// 스크린샷만 넣는다. 스크린샷으로 보이는 것이 하나도 없는 폴더면, 다른 방법으로 모은 것으로 보고 모두 넣는다.
     private func add(_ url: URL) async throws {
         // 이미 있는 폴더면 골라 둔 것을 그대로 둔다. 바꾸면 스크린샷이 아닌 이미지에서 읽은 글자가 모두 지워진다.
-        let path = url.standardizedFileURL.path(percentEncoded: false)
-        if try await library.folders().contains(where: { $0.path == path }) { return }
-        let count = try await indexer.count(in: path)
+        if try await library.folder(at: url) != nil { return }
+        let count = try await indexer.count(in: url.path(percentEncoded: false))
         try await library.addFolder(url, includingEveryImage: count.screenshots == 0 && count.images > 0)
     }
 

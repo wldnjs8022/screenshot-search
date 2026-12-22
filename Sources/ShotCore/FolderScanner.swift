@@ -14,9 +14,19 @@ public struct FolderScanner {
     public init() {}
 
     /// 폴더를 열 수 없으면 오류를 낸다. 빈 폴더로 착각하면 색인이 모두 지워진다.
-    public mutating func scan(_ folder: Folder) throws -> [FileStamp] {
+    /// `known`은 이미 목록에 있는 파일이다.
+    public mutating func scan(_ folder: Folder, known: [FileStamp] = []) throws -> [FileStamp] {
         let images = try Self.images(in: folder.path)
-        return folder.includesEveryImage ? images : images.filter { isScreenshot($0, at: (folder.path as NSString).appendingPathComponent($0.path)) }
+        return folder.includesEveryImage ? images : screenshots(among: images, in: folder.path, known: known)
+    }
+
+    mutating func screenshots(among images: [FileStamp], in folder: String, known: [FileStamp]) -> [FileStamp] {
+        let names = Set(known.map(\.path)), numbers = Set(known.map(\.file))
+        return images.filter { image in
+            // iCloud에만 있는 파일은 열어 볼 수 없다. 전에 스크린샷으로 알아본 것이면 그대로 둔다. 빼면 읽어 둔 글자가 지워진다.
+            if image.isOnlyInCloud, names.contains(image.path) || numbers.contains(image.file) { return true }
+            return isScreenshot(image, at: (folder as NSString).appendingPathComponent(image.path))
+        }
     }
 
     /// 폴더를 고를 때 보여줄 숫자.

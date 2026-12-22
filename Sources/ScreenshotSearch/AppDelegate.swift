@@ -57,20 +57,20 @@ final class SettingsWindow: NSWindow {
         for other in NSRunningApplication.runningApplications(withBundleIdentifier: name) where other != .current { other.terminate() }
     }
 
-    /// 색인은 이미지에서 다시 만들 수 있다. 파일이 깨졌으면 물어보고 새로 만든다.
+    /// 색인은 이미지에서 다시 만들 수 있다. 파일이 깨졌으면 물어보고 새로 만든다. 디스크가 꽉 찬 것처럼 색인이 멀쩡할 때는 지우자고 하지 않는다.
     private func openLibrary() -> Library? {
         let place = testLibrary ?? Library.standardLocation
         do { return try Library(at: place) } catch {
+            let isHopeless = (error as? DatabaseError)?.isHopeless == true
             let alert = NSAlert()
             alert.messageText = "색인을 열 수 없습니다"
-            alert.informativeText = "색인을 지우고 새로 만들 수 있습니다. 스크린샷은 그대로 있고, 폴더는 다시 골라야 합니다.\n\n\(error.localizedDescription)"
-            alert.addButton(withTitle: "새로 만들기")
+            alert.informativeText = (isHopeless ? "색인을 지우고 새로 만들 수 있습니다. 스크린샷은 그대로 있고, 폴더는 다시 골라야 합니다."
+                : "색인은 그대로 있습니다. 디스크에 빈 곳이 있는지, 다른 프로그램이 색인을 쓰고 있는지 확인하고 앱을 다시 여세요.") + "\n\n\(error.localizedDescription)"
+            if isHopeless { alert.addButton(withTitle: "새로 만들기") }
             alert.addButton(withTitle: "종료")
             NSApp.activate()
-            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-            for ending in ["", "-wal", "-shm"] {
-                try? FileManager.default.removeItem(atPath: place.path(percentEncoded: false) + ending)
-            }
+            guard alert.runModal() == .alertFirstButtonReturn, isHopeless else { return nil }
+            Library.remove(at: place)
             return try? Library(at: place)
         }
     }

@@ -6,6 +6,13 @@ public struct DatabaseError: LocalizedError, CustomStringConvertible {
     public let message: String
     public var description: String { "SQLite \(code): \(message)" }
     public var errorDescription: String? { description }
+
+    /// 파일이 깨졌다.
+    var isDamage: Bool { [SQLITE_CORRUPT, SQLITE_NOTADB].contains(code & 0xFF) }
+    /// 이 파일로는 더 할 수 있는 것이 없다. 깨졌거나, 모양이 다르거나, 더 새로운 앱이 만들었다.
+    /// 디스크가 꽉 찼거나 다른 프로그램이 쓰는 중일 때는 색인이 멀쩡하므로 여기에 들지 않는다.
+    public var isHopeless: Bool { isDamage || code == SQLITE_ERROR || code == Self.newerApp }
+    static let newerApp: Int32 = -1
 }
 
 /// macOS에 들어 있는 SQLite를 얇게 감싼 것. 한 번에 한 곳에서만 쓴다(`Library`가 지킨다).

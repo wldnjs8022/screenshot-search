@@ -132,7 +132,7 @@ private struct Setup {
 
     @Test func noticesNewFilesWhileReading() async throws {
         let setup = try await Setup(delay: .milliseconds(100))
-        for number in 0..<10 { try setup.write("\(number).png", "처음 \(number)") }
+        for number in 0..<40 { try setup.write("\(number).png", "처음 \(number)") }
         try await setup.indexer.watch()
         try await Task.sleep(for: .milliseconds(60))
         try setup.write("나중.png", "방금 찍은 것")
@@ -140,7 +140,7 @@ private struct Setup {
         await setup.indexer.waitUntilDone()
         let read = await setup.reader.read
         #expect(try #require(read.firstIndex(of: "나중.png")) < read.count - 1, "먼저 와 있던 것보다 새것을 먼저 읽는다")
-        #expect(try await setup.library.counts().read == 11)
+        #expect(try await setup.library.counts().read == 41)
     }
 
     @Test func keepsTextWhenTheFolderCannotBeOpened() async throws {
@@ -339,6 +339,24 @@ private struct Setup {
         #expect(try await names(true) == ["스크린샷 1.png", "Screenshot 2.png", "표시.png", "스크린샷 자모.png", "IMG_0001.PNG", "SCR-20260212-illj.png", "여행.png"])
         let count = try scanner.count(in: place.url.path)
         #expect(count.screenshots == 6 && count.images == 7)
+    }
+
+    /// 이름으로 알 수 없는 스크린샷을 iCloud가 내려보내면 열어 볼 수 없게 된다. 그렇다고 목록에서 빼면 읽어 둔 글자가 지워진다.
+    @Test func keepsKnownFilesThatMovedToTheCloud() async throws {
+        func stamp(_ path: String, _ file: Int64, cloud: Bool) -> FileStamp { FileStamp(path: path, file: file, size: 10, modified: 1, taken: 1, isOnlyInCloud: cloud) }
+        let library = try Library(at: nil), folder = try await library.addFolder(URL(filePath: "/가짜")).id
+        try await library.reconcile(folder: folder, with: [stamp("IMG_0074.PNG", 1, cloud: false), stamp("IMG_0075.PNG", 2, cloud: false)])
+        while let job = try await library.nextJob() {
+            try await library.save(Reading(width: 1, height: 1, lines: [TextLine(text: "요금 안내", box: Box(x: 0, y: 0, width: 1, height: 1))]), for: job)
+        }
+        var scanner = FolderScanner()
+        // 하나는 이름이 바뀌었고, 하나는 파일 번호가 바뀌었고, 하나는 처음 보는 파일이다.
+        let images = [stamp("새 이름.PNG", 1, cloud: true), stamp("IMG_0075.PNG", 9, cloud: true), stamp("여행.PNG", 3, cloud: true)]
+        let kept = scanner.screenshots(among: images, in: "/가짜", known: try await library.files(in: folder))
+        #expect(kept.map(\.path) == ["새 이름.PNG", "IMG_0075.PNG"])
+        try await library.reconcile(folder: folder, with: kept)
+        #expect(Set(try await library.search("요금").results.map(\.shot.url.lastPathComponent)) == ["새 이름.PNG", "IMG_0075.PNG"])
+        #expect(try await library.counts().read == 2)
     }
 }
 

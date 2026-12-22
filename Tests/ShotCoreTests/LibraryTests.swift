@@ -335,6 +335,32 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
         #expect(try await library.counts().total == 0)
     }
 
+    /// 대소문자를 다르게 적거나 심볼릭 링크로 적은 같은 폴더를 또 넣으면, 같은 스크린샷이 두 번씩 나온다.
+    @Test func theSameFolderWrittenDifferentlyIsOneFolder() async throws {
+        let place = try TemporaryFolder(), files = FileManager.default, library = try Library(at: nil)
+        try files.createDirectory(at: place.file("Shots"), withIntermediateDirectories: true)
+        try files.createDirectory(at: place.file("다른 곳"), withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: place.file("link"), withDestinationURL: place.file("Shots"))
+        let first = try await library.addFolder(place.file("Shots"))
+        for name in ["shots", "link", "Shots/"] where files.fileExists(atPath: place.file(name).path) {
+            #expect(try await library.addFolder(place.file(name)) == first, "\(name)")
+        }
+        try await library.addFolder(place.file("다른 곳"))
+        #expect(try await library.folders().count == 2)
+    }
+
+    /// 앱이 두 개 켜져 있으면 둘이 같은 새 파일을 거의 동시에 넣는다.
+    @Test func twoAtOnceDoNotStumble() async throws {
+        let place = try TemporaryFolder(), first = try Library(at: place.file("library.sqlite")), second = try Library(at: place.file("library.sqlite"))
+        let folder = try await first.addFolder(URL(filePath: "/가짜")).id
+        for count in 1...60 {
+            let stamps = (1...count).map { stamp("\($0).png", file: Int64($0)) }
+            async let one = first.reconcile(folder: folder, with: stamps), two = second.reconcile(folder: folder, with: stamps)
+            _ = try await (one, two)
+        }
+        #expect(try await first.counts().total == 60)
+    }
+
     @Test func removingAFolderForgetsItsText() async throws {
         let (library, folder) = try await makeLibrary(["요금 안내"])
         try await library.removeFolder(folder)
@@ -374,6 +400,78 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
         }
         #expect(try await library.search("호랑이").results.isEmpty)
         #expect(try traces() == [])
+    }
+
+    /// SQLite는 쪽을 나눌 때 옮기고 남은 사본을 덮어쓰지 않는다. 짧은 글을 순서 없이 많이 넣으면 그런 사본이 생긴다.
+    @Test(arguments: [60, 390]) func noOldCopiesStayBehind(deleting count: Int) async throws {
+        let place = try TemporaryFolder(), library = try Library(at: place.file("library.sqlite"))
+        let folder = try await library.addFolder(URL(filePath: "/가짜")).id
+        var dice = SplitMix(state: 1)
+        let stamps = (1...400).map { stamp("\($0).png", file: Int64($0), taken: Double(Int.random(in: 0..<1_000, using: &dice))) }
+        try await library.reconcile(folder: folder, with: stamps)
+        while let job = try await library.nextJob() {
+            let number = Int(job.url.deletingPathExtension().lastPathComponent)!
+            let filler = (0..<Int.random(in: 5...60, using: &dice)).map { _ in "낱말\(Int.random(in: 0..<900, using: &dice))" }.joined(separator: " ")
+            try await library.save(reading(number <= count ? "ωжѯ " + filler : filler), for: job)
+        }
+        try await library.reconcile(folder: folder, with: Array(stamps.dropFirst(count)))
+        let left = try FileManager.default.contentsOfDirectory(at: place.url, includingPropertiesForKeys: nil).filter { try Data(contentsOf: $0).range(of: Data("ωжѯ".utf8)) != nil }
+        #expect(left.map(\.lastPathComponent) == [])
+        #expect(try await library.counts().read == 400 - count)
+    }
+
+    /// 글쇠 색인에서 한 장씩 지우면 한 장에 4ms쯤 걸린다. 몇천 장을 지우는 동안 검색이 멈추면 안 된다.
+    @Test(arguments: ["files", "folder", "all"]) func deletingManyIsQuick(_ way: String) async throws {
+        let place = try TemporaryFolder(), file = place.file("library.sqlite"), library = try Library(at: file)
+        let folder = try await library.addFolder(URL(filePath: "/가짜")).id
+        let stamps = (1...500).map { stamp("\($0).png", file: Int64($0)) }
+        try await library.reconcile(folder: folder, with: stamps)
+        var dice = SplitMix(state: 3)
+        while let job = try await library.nextJob() {
+            let text = String(scalars: (0..<250).map { _ in Unicode.Scalar(UInt32.random(in: 0xAC00...0xD7A3, using: &dice))! })
+            try await library.save(reading("요금 \(job.id)", text), for: job)
+        }
+        let time = try await ContinuousClock().measure {
+            switch way {
+            case "files": try await library.reconcile(folder: folder, with: Array(stamps.prefix(50)))
+            case "folder": try await library.removeFolder(folder)
+            default: try await library.deleteEverything()
+            }
+        }
+        #expect(time < .seconds(1))
+        #expect(try await library.search("요금", limit: 1_000).results.count == (way == "files" ? 50 : 0))
+        // 색인 안의 앞뒤가 맞는지 SQLite에게 묻는다. 어긋났으면 오류가 난다.
+        let raw = try Database(path: file.path(percentEncoded: false))
+        try raw.execute("INSERT INTO words(words, rank) VALUES('integrity-check', 1)")
+        #expect(try raw.rows("PRAGMA integrity_check") { $0.text(0) } == ["ok"])
+        #expect(try raw.rows("SELECT v FROM words_config WHERE k = 'secure-delete'") { $0.integer(0) } == [1])
+    }
+
+    /// 색인이 깨져서 지울 수 없으면 빠져나갈 길이 없다. 그때도 "모두 지우기"는 되어야 한다.
+    @Test func aDamagedIndexCanBeEmptied() async throws {
+        let place = try TemporaryFolder(), file = place.file("library.sqlite"), path = file.path(percentEncoded: false)
+        let library = try Library(at: file)
+        let folder = try await library.addFolder(URL(filePath: "/가짜")).id
+        try await library.reconcile(folder: folder, with: (1...300).map { stamp("\($0).png", file: Int64($0)) })
+        while let job = try await library.nextJob() { try await library.save(reading(String(repeating: "ωжѯ \(job.id) ", count: 200)), for: job) }
+        // 앱이 켜져 있는 동안 디스크가 상했다. 글자가 든 쪽을 모두 0으로 바꾼다.
+        let raw = try Database(path: path)
+        try raw.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        var bytes = try Data(contentsOf: file)
+        for start in stride(from: 4_096 * 20, to: bytes.count, by: 4_096) { bytes.replaceSubrange(start..<min(start + 4_096, bytes.count), with: Data(count: min(4_096, bytes.count - start))) }
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.write(contentsOf: bytes)
+        try handle.close()
+        try raw.execute("PRAGMA user_version = 2")  // 다른 연결이 쓰면 라이브러리도 파일을 다시 읽는다.
+
+        try await library.deleteEverything()
+        #expect(try await library.counts().total == 0)
+        #expect(try Data(contentsOf: file).range(of: Data("ωжѯ".utf8)) == nil)
+        let again = try await library.addFolder(URL(filePath: "/가짜")).id
+        try await library.reconcile(folder: again, with: [stamp("a.png", file: 1)])
+        try await library.save(reading("요금 안내"), for: try #require(try await library.nextJob()))
+        #expect(names(try await library.search("요금")) == ["a"])
+        #expect(try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int == 0o600)
     }
 
     /// 다른 프로세스(명령줄 도구)가 읽는 중이면 그 자리에서는 못 비운다. 다음에 폴더를 훑을 때 비운다.
@@ -429,6 +527,57 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
             #expect(mode == 0o600, "\(file.lastPathComponent)")
         }
         #expect(try place.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    }
+}
+
+@Suite struct OpeningTests {
+    /// 색인을 지우고 새로 만들자고 할 때와, 색인은 멀쩡하니 기다리라고 할 때를 가른다.
+    @Test func tellsAHopelessFileFromAPassingProblem() async throws {
+        let place = try TemporaryFolder(), file = place.file("library.sqlite"), path = file.path(percentEncoded: false)
+        func problem() throws -> DatabaseError { try #require(throws: DatabaseError.self) { try Library(at: file, waiting: 50) } }
+
+        _ = try Library(at: file)
+        let other = try Database(path: path)
+        try other.execute("BEGIN IMMEDIATE")
+        #expect(try !problem().isHopeless, "다른 프로그램이 쓰는 중")
+        try other.execute("ROLLBACK; PRAGMA user_version = 99")
+        #expect(try problem().isHopeless, "더 새로운 앱의 색인")
+        try other.execute("PRAGMA user_version = 2; ALTER TABLE shot DROP COLUMN recipe")
+        #expect(try problem().isHopeless, "모양이 다른 색인")
+
+        Library.remove(at: file)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: place.url.path) == [])
+        try Data(repeating: 7, count: 10_000).write(to: file)
+        #expect(try problem().isHopeless, "색인이 아닌 파일")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        #expect(try !problem().isHopeless, "열 수 없는 파일")
+    }
+
+    /// 가운데가 깨진 색인은 열 때 알아차린다. 모르고 지나가면 어떤 말은 찾다가 실패하고, 지우는 것은 늘 실패한다.
+    @Test func noticesDamageInTheMiddle() async throws {
+        let place = try TemporaryFolder(), file = place.file("library.sqlite")
+        var library: Library? = try Library(at: file)
+        let folder = try await library!.addFolder(URL(filePath: "/가짜")).id
+        try await library!.reconcile(folder: folder, with: (1...100).map { stamp("\($0).png", file: Int64($0)) })
+        while let job = try await library!.nextJob() { try await library!.save(reading(String(repeating: "요금 \(job.id) ", count: 200)), for: job) }
+        library = nil
+        let size = try Data(contentsOf: file).count, handle = try FileHandle(forWritingTo: file)
+        try handle.seek(toOffset: UInt64(size / 2 / 4_096 * 4_096))
+        try handle.write(contentsOf: Data(count: 4_096))
+        try handle.close()
+        #expect(try #require(throws: DatabaseError.self) { try Library(at: file) }.isHopeless)
+    }
+
+    /// 다른 프로그램이 쓰는 중이면 기다린다. 바로 실패하면 멀쩡한 색인을 열 수 없다고 하게 된다.
+    @Test func waitsForSomeoneWriting() async throws {
+        let place = try TemporaryFolder(), file = place.file("library.sqlite")
+        _ = try Library(at: file)
+        let other = try Database(path: file.path(percentEncoded: false))
+        try other.execute("BEGIN IMMEDIATE")
+        let opening = Task.detached { try Library(at: file) }
+        try await Task.sleep(for: .milliseconds(200))
+        try other.execute("COMMIT")
+        _ = try await opening.value
     }
 }
 

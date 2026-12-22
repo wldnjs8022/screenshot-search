@@ -98,7 +98,8 @@ public actor Indexer {
         status.unreachable = []
         do {
             for folder in try await library.folders() {
-                guard let files = try? scanner.scan(folder) else { status.unreachable.insert(folder.id); continue }
+                let known = try await library.files(in: folder.id)
+                guard let files = try? scanner.scan(folder, known: known) else { status.unreachable.insert(folder.id); continue }
                 if try await library.reconcile(folder: folder.id, with: files) { status.changes += 1 }
             }
         } catch {
