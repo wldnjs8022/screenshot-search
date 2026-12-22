@@ -1,0 +1,165 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import Vision
+
+/// 이미지에서 글자를 읽는다.
+///
+/// Vision은 드물게 프로세스째 죽는다. 그래서 앱은 이것을 직접 부르지 않고, 따로 띄운 프로세스(`Worker`)에서 돌린다.
+public enum TextReader {
+    public enum Failure: Error { case notAnImage, tooLarge, outOfMemory }
+
+    private static let maximumPixels = 200_000_000
+
+    public static func read(_ url: URL) throws -> Reading {
+        let (image, scale) = try load(url)
+        let side = Int(1280 * scale), overlap = Int(80 * scale)
+        var pieces: [[TextLine]] = []
+        for rows in cuts(image.height, side: side, overlap: overlap) {
+            for columns in cuts(image.width, side: side, overlap: overlap) {
+                let lines = try recognize(copy(image, columns: columns, rows: rows))
+                pieces.append(lines.map { line in
+                    var line = line
+                    line.box.x += Double(columns.lowerBound)
+                    line.box.y += Double(rows.lowerBound)
+                    return line
+                })
+            }
+        }
+        return Reading(width: image.width, height: image.height, lines: merge(pieces))
+    }
+
+    /// 이미지와, 화면 1포인트가 몇 픽셀인지.
+    private static func load(_ url: URL) throws -> (CGImage, scale: Double) {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0
+        else { throw Failure.notAnImage }
+        guard width <= maximumPixels / height else { throw Failure.tooLarge }
+
+        let image: CGImage?
+        if (properties[kCGImagePropertyOrientation] as? Int ?? 1) == 1 {
+            image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        } else {
+            // 돌려서 저장된 사진은 바로 세운 크기 그대로 받는다.
+            image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+                kCGImageSourceShouldCacheImmediately: true,
+            ] as CFDictionary)
+        }
+        guard let image else { throw Failure.notAnImage }
+        let dotsPerInch = properties[kCGImagePropertyDPIWidth] as? Double ?? 90
+        return (image, min(max(dotsPerInch / 72, 1), 2))
+    }
+
+    /// 큰 화면은 겹치게 잘라서 읽는다. 5120×2880을 통째로 읽으면 작은 글자를 많이 놓친다.
+    static func cuts(_ length: Int, side: Int, overlap: Int) -> [Range<Int>] {
+        guard length > side else { return [0..<length] }
+        let count = Int((Double(length - overlap) / Double(side - overlap)).rounded(.up))
+        let piece = (length + (count - 1) * overlap + count - 1) / count
+        return (0..<count).map { number in
+            let start = min(number * (piece - overlap), length - piece)
+            return start..<(start + piece)
+        }
+    }
+
+    /// 조각마다 따로 메모리를 잡아 복사한다. `CGImage.cropping(to:)`으로 자른 것을 그대로 넘기면 Vision이 죽는 크기가 있다.
+    private static func copy(_ image: CGImage, columns: Range<Int>, rows: Range<Int>) throws -> CGImage {
+        let place = CGRect(x: columns.lowerBound, y: rows.lowerBound, width: columns.count, height: rows.count)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: columns.count, height: rows.count, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let piece = image.cropping(to: place)
+        else { throw Failure.outOfMemory }
+        let whole = CGRect(x: 0, y: 0, width: columns.count, height: rows.count)
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(whole)
+        context.interpolationQuality = .none
+        context.draw(piece, in: whole)
+        guard let copied = context.makeImage() else { throw Failure.outOfMemory }
+        return copied
+    }
+
+    /// 언어를 정해 놓고 한 번, 자동으로 알아내게 하고 한 번 읽어서 합친다.
+    ///
+    /// 자동만 쓰면 넓은 화면에 떨어져 있는 짧은 한글을 한자로 읽거나 빠뜨리고, 한국어로 정해 놓으면 영어를 더 자주 틀린다.
+    private static func recognize(_ image: CGImage) throws -> [TextLine] {
+        let fixed = request(detectingLanguage: false), detecting = request(detectingLanguage: true)
+        try VNImageRequestHandler(cgImage: image).perform([fixed, detecting])
+        return combine(fixed: lines(of: fixed, in: image), detected: lines(of: detecting, in: image))
+    }
+
+    private static func request(detectingLanguage: Bool) -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest()
+        request.revision = VNRecognizeTextRequestRevision3
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["ko-KR", "en-US"]
+        request.automaticallyDetectsLanguage = detectingLanguage
+        // 고쳐 읽기를 켜면 코드나 주문번호처럼 사전에 없는 말을 다른 단어로 바꾼다.
+        request.usesLanguageCorrection = false
+        request.minimumTextHeight = 0
+        return request
+    }
+
+    private static func lines(of request: VNRecognizeTextRequest, in image: CGImage) -> [TextLine] {
+        let width = Double(image.width), height = Double(image.height)
+        return (request.results ?? []).compactMap { observation in
+            guard let text = observation.topCandidates(1).first?.string, !text.isEmpty else { return nil }
+            let box = observation.boundingBox
+            return TextLine(text: text, box: Box(x: box.minX * width, y: (1 - box.maxY) * height, width: box.width * width, height: box.height * height))
+        }
+    }
+
+    /// 같은 줄이면 한글은 언어를 정해 놓은 쪽을, 나머지는 자동 쪽을 믿는다. 한쪽에만 있는 줄은 살린다.
+    static func combine(fixed: [TextLine], detected: [TextLine]) -> [TextLine] {
+        func hangul(_ text: String) -> [Unicode.Scalar] { text.unicodeScalars.filter(Hangul.isHangul) }
+        func hasKana(_ text: String) -> Bool { text.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) } }
+        var rest = detected
+        var result = fixed.map { line in
+            guard let place = rest.firstIndex(where: { $0.box.overlap(with: line.box) > 0.5 }) else { return line }
+            let other = rest.remove(at: place)
+            return hangul(other.text) == hangul(line.text) || hasKana(other.text) ? other : line
+        }
+        result += rest.filter { other in
+            !fixed.contains { $0.box.sharedArea(with: other.box) > 0.3 * min($0.box.area, other.box.area) }
+        }
+        return result
+    }
+
+    /// 겹친 곳에서 두 번 읽힌 줄을 하나로 줄인다. 잘려서 짧게 읽힌 쪽을 버린다.
+    static func merge(_ pieces: [[TextLine]]) -> [TextLine] {
+        guard pieces.count > 1 else { return pieces.first ?? [] }
+        struct Item { let line: TextLine; let piece: Int; let letters: String }
+        let items = pieces.enumerated().flatMap { number, lines in
+            lines.map { Item(line: $0, piece: number, letters: String($0.text.lowercased().filter { $0.isLetter || $0.isNumber })) }
+        }
+        var kept = [Bool](repeating: true, count: items.count)
+        for first in items.indices {
+            for second in items.indices where first != second && kept[first] && kept[second] && items[first].piece != items[second].piece {
+                let (a, b) = (items[first], items[second])
+                guard a.line.box.sharedArea(with: b.line.box) > 0.6 * a.line.box.width * a.line.box.height else { continue }
+                let isShorter = b.letters.count > a.letters.count || (b.letters.count == a.letters.count && second < first)
+                if isShorter, b.letters.contains(a.letters) || b.line.box.width > a.line.box.width * 1.05 { kept[first] = false }
+            }
+        }
+        return items.indices.filter { kept[$0] }.map { items[$0].line }.sorted { ($0.box.y, $0.box.x) < ($1.box.y, $1.box.x) }
+    }
+}
+
+extension Box {
+    var area: Double { width * height }
+
+    /// 겹친 넓이를 둘을 합친 넓이로 나눈 것. 똑같으면 1.
+    func overlap(with other: Box) -> Double {
+        let shared = sharedArea(with: other)
+        return shared > 0 ? shared / (area + other.area - shared) : 0
+    }
+
+    func sharedArea(with other: Box) -> Double {
+        let width = min(maxX, other.maxX) - max(x, other.x), height = min(maxY, other.maxY) - max(y, other.y)
+        return width > 0 && height > 0 ? width * height : 0
+    }
+}

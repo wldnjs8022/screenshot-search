@@ -13,7 +13,10 @@ public actor Library {
 
     private enum State: Int64 { case waiting = 0, read, failed, onlyInCloud }
 
-    /// `path`가 nil이면 메모리에만 만든다(시험용).
+    /// 앱과 명령줄 도구가 함께 쓰는 자리.
+    public static let standardLocation = URL.applicationSupportDirectory.appending(path: "ScreenshotSearch/library.sqlite")
+
+    /// `url`이 nil이면 메모리에만 만든다(시험용).
     public init(at url: URL?) throws {
         if let url { try Self.prepareFile(at: url) }
         database = try Database(path: url?.path(percentEncoded: false) ?? ":memory:")
@@ -201,6 +204,11 @@ public actor Library {
             try database.run("DELETE FROM words WHERE rowid = ?1", .integer(job.id))
             try database.run("INSERT INTO words(rowid, keys) VALUES(?1, ?2)", .integer(job.id), .text(Self.indexed(text)))
         }
+    }
+
+    /// 읽을 수 없는 파일이다. 파일이 바뀌기 전에는 다시 하지 않는다.
+    public func giveUp(on job: Job) throws {
+        try database.run("UPDATE shot SET state = 2 WHERE id = ?1 AND modified = ?2", .integer(job.id), .real(job.modified))
     }
 
     /// 색인에 넣는 모양. 끝의 빈칸 두 개는 마지막 글쇠 한두 개도 세 글자로 찾을 수 있게 한다.

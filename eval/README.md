@@ -7,7 +7,7 @@
 | `images/` | 2배 해상도 PNG 88장. 파일 이름에는 내용이 드러나지 않습니다 |
 | `docs.jsonl` | 이미지마다 실제로 그린 글자와 종류 |
 | `queries.jsonl` | 검색어, 종류, 정답 이미지 |
-| `ocr-default.jsonl` | macOS Vision이 기본 설정으로 읽은 글자 |
+| `ocr.jsonl` | 이 앱이 이미지에서 읽은 글자. `shotsearch eval --images --save eval/ocr.jsonl`로 다시 만듭니다 |
 | `generator/` | 이미지와 검색어를 만든 코드 |
 
 검색어는 일곱 종류이고, 종류마다 18개입니다.

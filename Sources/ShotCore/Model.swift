@@ -37,7 +37,7 @@ public struct Reading: Sendable, Codable, Equatable {
 
 /// 폴더에서 본 파일의 겉모습. 내용은 열지 않는다.
 public struct FileStamp: Sendable, Equatable {
-    /// 폴더 안의 상대 경로(NFC).
+    /// 폴더 안의 파일 이름. 파일 시스템이 준 그대로 둔다.
     public var path: String
     /// 파일 번호. 이름을 바꿔도 그대로다.
     public var file: Int64

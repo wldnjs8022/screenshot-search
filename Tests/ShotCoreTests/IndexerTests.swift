@@ -1,0 +1,155 @@
+import Foundation
+import Testing
+@testable import ShotCore
+
+/// 파일에 적힌 글자를 이미지에서 읽은 것처럼 돌려준다. "죽음"이라고 적힌 파일에서는 늘 죽는다.
+private actor FakeReader: ImageReader {
+    private(set) var read: [String] = []
+    private(set) var rests = 0
+    private let delay: Duration
+    init(delay: Duration = .zero) { self.delay = delay }
+
+    func read(_ url: URL) async throws -> Reading {
+        read.append(url.lastPathComponent)
+        if delay > .zero { try await Task.sleep(for: delay) }
+        let text = try String(contentsOf: url, encoding: .utf8)
+        if text == "죽음" { throw Worker.Failure.crashed }
+        if text == "깨짐" { throw Worker.Failure.unreadable("") }
+        return Reading(width: 1, height: 1, lines: [TextLine(text: text, box: Box(x: 0, y: 0, width: 1, height: 1))])
+    }
+    func rest() { rests += 1 }
+}
+
+private struct Setup {
+    let folder: TemporaryFolder
+    let library: Library
+    let reader: FakeReader
+    let indexer: Indexer
+
+    init(everyImage: Bool = true, delay: Duration = .zero) async throws {
+        folder = try TemporaryFolder()
+        library = try Library(at: nil)
+        try await library.addFolder(folder.url, includingEveryImage: everyImage)
+        reader = FakeReader(delay: delay)
+        indexer = Indexer(library: library, reader: reader, restAfter: .milliseconds(20))
+    }
+
+    func write(_ name: String, _ text: String) throws { try Data(text.utf8).write(to: folder.file(name)) }
+    func names(_ query: String) async throws -> [String] { try await library.search(query).results.map { $0.shot.url.lastPathComponent }.sorted() }
+    func index() async { await indexer.scan(); await indexer.waitUntilDone() }
+    /// 폴더 감시로 바뀔 때까지 기다린다.
+    func wait(until condition: () async throws -> Bool) async throws -> Bool {
+        for _ in 0..<250 { if try await condition() { return true }; try await Task.sleep(for: .milliseconds(20)) }
+        return false
+    }
+}
+
+@Suite struct IndexerTests {
+    @Test func addsEditsRenamesAndDeletes() async throws {
+        let setup = try await Setup()
+        try setup.write("a.png", "요금 안내")
+        try setup.write("b.png", "배송 조회")
+        await setup.index()
+        #expect(try await setup.names("요금") == ["a.png"])
+
+        try FileManager.default.moveItem(at: setup.folder.file("a.png"), to: setup.folder.file("새 이름.png"))
+        try setup.write("b.png", "환불 규정")
+        await setup.index()
+        #expect(try await setup.names("요금") == ["새 이름.png"])
+        #expect(try await setup.names("배송") == [])
+        #expect(try await setup.names("환불") == ["b.png"])
+        #expect(await setup.reader.read.sorted() == ["a.png", "b.png", "b.png"], "이름만 바뀐 파일은 다시 읽지 않는다")
+
+        try FileManager.default.removeItem(at: setup.folder.file("b.png"))
+        await setup.index()
+        #expect(try await setup.names("환불") == [])
+    }
+
+    @Test func oneBadImageDoesNotStopTheRest() async throws {
+        let setup = try await Setup()
+        try setup.write("a.png", "요금 안내")
+        try setup.write("b.png", "죽음")
+        try setup.write("c.png", "깨짐")
+        try setup.write("d.png", "배송 조회")
+        await setup.index()
+        let counts = try await setup.library.counts()
+        #expect(counts.read == 2 && counts.failed == 2 && counts.waiting == 0)
+        let read = await setup.reader.read
+        #expect(read.filter { $0 == "b.png" }.count == Library.maximumAttempts)
+        #expect(read.filter { $0 == "c.png" }.count == 1)
+    }
+
+    @Test func newestIsReadFirst() async throws {
+        let setup = try await Setup()
+        for (number, name) in ["1.png", "2.png", "3.png"].enumerated() {
+            try setup.write(name, "글자")
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000 + Double(number))], ofItemAtPath: setup.folder.file(name).path)
+        }
+        await setup.index()
+        #expect(await setup.reader.read == ["3.png", "2.png", "1.png"])
+    }
+
+    @Test func noticesNewFilesWhileReading() async throws {
+        let setup = try await Setup(delay: .milliseconds(100))
+        for number in 0..<10 { try setup.write("\(number).png", "처음 \(number)") }
+        try await setup.indexer.watch()
+        try await Task.sleep(for: .milliseconds(60))
+        try setup.write("나중.png", "방금 찍은 것")
+        #expect(try await setup.wait { try await setup.names("방금 찍은") == ["나중.png"] })
+        await setup.indexer.waitUntilDone()
+        let read = await setup.reader.read
+        #expect(try #require(read.firstIndex(of: "나중.png")) < read.count - 1, "먼저 와 있던 것보다 새것을 먼저 읽는다")
+        #expect(try await setup.library.counts().read == 11)
+    }
+
+    @Test func keepsTextWhenTheFolderCannotBeOpened() async throws {
+        let setup = try await Setup()
+        try setup.write("a.png", "요금 안내")
+        await setup.index()
+        let away = setup.folder.url.deletingLastPathComponent().appending(path: "away-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: setup.folder.url, to: away)
+        await setup.index()
+        #expect(try await setup.names("요금") == ["a.png"])
+        var latest = Indexer.Status()
+        for await status in setup.indexer.updates { latest = status; break }
+        #expect(latest.unreachable.count == 1)
+        try FileManager.default.moveItem(at: away, to: setup.folder.url)
+        await setup.index()
+        #expect(try await setup.names("요금") == ["a.png"])
+        #expect(await setup.reader.read.count == 1)
+    }
+
+    @Test func restsWhenThereIsNothingToRead() async throws {
+        let setup = try await Setup()
+        await setup.index()
+        #expect(try await setup.wait { await setup.reader.rests == 1 })
+    }
+}
+
+@Suite struct ScannerTests {
+    @Test func picksOnlyScreenshots() async throws {
+        let place = try TemporaryFolder()
+        for name in ["스크린샷 1.png", "Screenshot 2.png", "여행.png", "표시.png", ".숨김.png", "스크린샷 메모.txt", "스크린샷 빈 것.png"] {
+            try Data(name.contains("빈 것") ? "" : "x").write(to: place.file(name))
+        }
+        try Data("x").write(to: place.file("스크린샷 자모.png".decomposedStringWithCanonicalMapping))
+        #expect(setxattr(place.file("표시.png").path, "com.apple.metadata:kMDItemIsScreenCapture", "1", 1, 0, 0) == 0)
+        try FileManager.default.createDirectory(at: place.file("스크린샷 폴더.png"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: place.file("스크린샷 링크.png"), withDestinationURL: URL(filePath: "/etc/hosts"))
+        // 표시가 떨어진 스크린샷은 파일 안의 설명으로 알아본다.
+        let sample = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../eval/images/img-001.png").standardizedFileURL
+        try FileManager.default.copyItem(at: sample, to: place.file("IMG_0001.PNG"))
+
+        let library = try Library(at: nil)
+        var scanner = FolderScanner()
+        func names(_ every: Bool) async throws -> Set<String> {
+            Set(try scanner.scan(try await library.addFolder(place.url, includingEveryImage: every)).map { $0.path.precomposedStringWithCanonicalMapping })
+        }
+        #expect(try await names(false) == ["스크린샷 1.png", "Screenshot 2.png", "표시.png", "스크린샷 자모.png", "IMG_0001.PNG"])
+        #expect(try await names(true) == ["스크린샷 1.png", "Screenshot 2.png", "표시.png", "스크린샷 자모.png", "IMG_0001.PNG", "여행.png"])
+    }
+}
+
+private extension Data {
+    init(_ text: String) { self = Data(text.utf8) }
+}
