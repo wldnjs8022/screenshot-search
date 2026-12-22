@@ -1,10 +1,11 @@
 import Foundation
 import SQLite3
 
-public struct DatabaseError: Error, CustomStringConvertible {
+public struct DatabaseError: LocalizedError, CustomStringConvertible {
     public let code: Int32
     public let message: String
     public var description: String { "SQLite \(code): \(message)" }
+    public var errorDescription: String? { description }
 }
 
 /// macOS에 들어 있는 SQLite를 얇게 감싼 것. 한 번에 한 곳에서만 쓴다(`Library`가 지킨다).

@@ -72,7 +72,7 @@ import SwiftUI
             problem = nil
             for folder in folders { contents[folder.id] = try? await indexer.count(in: folder.path) }
         } catch {
-            problem = "바꾸지 못했습니다. \(error)"
+            problem = "바꾸지 못했습니다. \(error.localizedDescription)"
         }
     }
 

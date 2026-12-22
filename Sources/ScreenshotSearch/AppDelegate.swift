@@ -41,7 +41,7 @@ import SwiftUI
         do { return try Library(at: place) } catch {
             let alert = NSAlert()
             alert.messageText = "색인을 열 수 없습니다"
-            alert.informativeText = "색인을 지우고 새로 만들 수 있습니다. 스크린샷은 그대로 있고, 폴더는 다시 골라야 합니다.\n\n\(error)"
+            alert.informativeText = "색인을 지우고 새로 만들 수 있습니다. 스크린샷은 그대로 있고, 폴더는 다시 골라야 합니다.\n\n\(error.localizedDescription)"
             alert.addButton(withTitle: "새로 만들기")
             alert.addButton(withTitle: "종료")
             NSApp.activate()

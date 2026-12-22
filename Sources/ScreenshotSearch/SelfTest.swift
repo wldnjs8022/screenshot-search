@@ -27,6 +27,7 @@ import SwiftUI
         }
         composing(model, panel)
         commands(model, panel)
+        arriving()
         pictures(model, panel, output)
         settingsPictures(output)
 
@@ -154,6 +155,36 @@ import SwiftUI
         check("화살표로 고른다", model.selection == model.results[1].id && model.selection != first)
         model.move(by: -5)
         check("목록 끝을 넘지 않는다", model.selection == model.results[0].id)
+    }
+
+    // MARK: 새로 찍은 것
+
+    /// 창이 떠 있는 동안 찍은 것이 목록에 들어오고, 다 읽으면 글자도 보이는지. 두 소식은 1초 안에 잇따라 온다.
+    private static func arriving() {
+        guard let library = try? Library(at: nil) else { return check("새 색인", false) }
+        let model = SearchModel(library: library)
+        model.isVisible = true
+        Task {
+            do { try await takeScreenshot(library, model) } catch { check("찍은 것을 넣는다", false, "\(error)") }
+        }
+        check("창이 떠 있을 때 찍은 것이 목록에 들어온다", wait { model.results.count == 1 })
+        check("다 읽으면 글자도 보인다", wait { model.results.first?.shot.lines.isEmpty == false })
+    }
+
+    private static func takeScreenshot(_ library: Library, _ model: SearchModel) async throws {
+        let folder = try await library.addFolder(URL(filePath: "/Users/Shared/스크린샷", directoryHint: .isDirectory))
+        try await library.reconcile(folder: folder.id, with: [FileStamp(path: "a.png", file: 1, size: 1, modified: 1, taken: 1)])
+        try await report(library, to: model)
+        try await Task.sleep(for: .milliseconds(300))
+        guard let job = try await library.nextJob() else { return }
+        try await library.save(Reading(width: 10, height: 10, lines: [TextLine(text: "방금 찍은 것", box: Box(x: 0, y: 0, width: 9, height: 9))]), for: job)
+        try await report(library, to: model)
+    }
+
+    private static func report(_ library: Library, to model: SearchModel) async throws {
+        var status = Indexer.Status()
+        status.counts = try await library.counts()
+        model.update(status)
     }
 
     // MARK: 그림

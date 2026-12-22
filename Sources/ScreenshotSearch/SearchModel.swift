@@ -26,6 +26,8 @@ import ShotCore
     @ObservationIgnored private var choseByHand = false
     @ObservationIgnored private var searching: Task<Void, Never>?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
+    /// 마지막으로 검색한 뒤에 이미지가 늘거나 줄었다.
+    @ObservationIgnored private var isOutdated = false
 
     private static let page = 60
 
@@ -51,6 +53,7 @@ import ShotCore
     /// 치는 동안에는 빠른 검색만 하고, 못 찾았으면 잠깐 멈췄을 때 오타를 고쳐 본다.
     private func search() {
         searching?.cancel()
+        isOutdated = false
         let (query, limit) = (query, limit)
         searching = Task {
             do {
@@ -63,7 +66,7 @@ import ShotCore
                 show(found, for: query)
             } catch is CancellationError {
             } catch {
-                problem = "검색하지 못했습니다. \(error)"
+                problem = "검색하지 못했습니다. \(error.localizedDescription)"
             }
         }
     }
@@ -90,14 +93,16 @@ import ShotCore
         select(results.first?.id)
     }
 
-    /// 새 이미지를 읽었을 때 부른다. 창이 떠 있으면 결과도 새로 고친다. 자주 불려도 1초에 한 번만 한다.
+    /// 새 이미지를 읽었을 때 부른다. 창이 떠 있으면 결과도 새로 고친다. 자주 불려도 1초에 한 번만 하되, 마지막 소식은 놓치지 않는다.
     func update(_ status: Indexer.Status) {
-        let isNew = status.counts != self.status.counts
+        if status.counts != self.status.counts { isOutdated = true }
         self.status = status
-        guard isNew, isVisible, refreshing == nil else { return }
+        guard refreshing == nil else { return }
         refreshing = Task {
-            search()
-            try? await Task.sleep(for: .seconds(1))
+            while isOutdated, isVisible {
+                search()
+                try? await Task.sleep(for: .seconds(1))
+            }
             refreshing = nil
         }
     }
