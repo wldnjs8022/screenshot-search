@@ -214,7 +214,7 @@ private struct Footer: View {
     var body: some View {
         HStack(spacing: 16) {
             if model.status.unreachable.isEmpty {
-                Text(model.statusLine).foregroundStyle(model.status.cannotRead ? .red : .secondary)
+                Text(model.statusLine).foregroundStyle(model.status.trouble == nil ? .secondary : Color.red)
             } else {
                 Button(model.statusLine, action: model.showSettings).buttonStyle(.plain).foregroundStyle(.red)
             }

@@ -31,9 +31,10 @@ private struct Setup {
     let reader: FakeReader
     let indexer: Indexer
 
-    init(everyImage: Bool = true, delay: Duration = .zero) async throws {
+    init(everyImage: Bool = true, delay: Duration = .zero, library: Library? = nil) async throws {
         folder = try TemporaryFolder()
-        library = try Library(at: nil)
+        self.library = try library ?? Library(at: nil)
+        let library = self.library
         try await library.addFolder(folder.url, includingEveryImage: everyImage)
         reader = FakeReader(delay: delay)
         indexer = Indexer(library: library, reader: reader, restAfter: .milliseconds(20))
@@ -42,6 +43,8 @@ private struct Setup {
     func write(_ name: String, _ text: String) throws { try Data(text.utf8).write(to: folder.file(name)) }
     func names(_ query: String) async throws -> [String] { try await library.search(query).results.map { $0.shot.url.lastPathComponent }.sorted() }
     func index() async { await indexer.scan(); await indexer.waitUntilDone() }
+    /// 마지막으로 알린 상태.
+    func status() async -> Indexer.Status { for await status in indexer.updates { return status }; return Indexer.Status() }
     /// 폴더 감시로 바뀔 때까지 기다린다.
     func wait(until condition: () async throws -> Bool) async throws -> Bool {
         for _ in 0..<250 { if try await condition() { return true }; try await Task.sleep(for: .milliseconds(20)) }
@@ -143,9 +146,7 @@ private struct Setup {
         try FileManager.default.moveItem(at: setup.folder.url, to: away)
         await setup.index()
         #expect(try await setup.names("요금") == ["a.png"])
-        var latest = Indexer.Status()
-        for await status in setup.indexer.updates { latest = status; break }
-        #expect(latest.unreachable.count == 1)
+        #expect(await setup.status().unreachable.count == 1)
         try FileManager.default.moveItem(at: away, to: setup.folder.url)
         await setup.index()
         #expect(try await setup.names("요금") == ["a.png"])
@@ -164,6 +165,22 @@ private struct Setup {
         #expect(try await setup.library.counts().read == 1)
     }
 
+    /// 색인에 쓸 수 없는 것을 폴더나 이미지 탓으로 돌리지 않는다. 쓸 수 있게 되면 이어서 읽는다.
+    @Test func saysWhenTheIndexCannotBeWritten() async throws {
+        let place = try TemporaryFolder(), file = place.file("library.sqlite")
+        let setup = try await Setup(library: try Library(at: file, waiting: 50))
+        try setup.write("a.png", "요금 안내")
+        let other = try Database(path: file.path(percentEncoded: false))
+        try other.execute("BEGIN IMMEDIATE")
+        await setup.index()
+        let status = await setup.status()
+        #expect(status.trouble != nil && status.trouble != .reader && status.unreachable.isEmpty)
+        try other.execute("ROLLBACK")
+        await setup.index()
+        #expect(try await setup.names("요금") == ["a.png"])
+        #expect(await setup.status().trouble == nil)
+    }
+
     /// 이미지 탓이 아니면 포기로 적지 않는다. 적으면 권한을 다시 주거나 앱을 고쳐도 읽지 않는다.
     @Test(arguments: [true, false]) func doesNotBlameTheImage(_ permission: Bool) async throws {
         let setup = try await Setup()
@@ -173,9 +190,8 @@ private struct Setup {
         var counts = try await setup.library.counts()
         #expect(counts.waiting == 5 && counts.failed == 0)
         #expect(await setup.reader.read.count == 4, "한 번 훑을 때마다 한 장만 해 보고 멈춘다")
-        var latest = Indexer.Status()
-        for await status in setup.indexer.updates { latest = status; break }
-        #expect(permission ? latest.unreachable.count == 1 : latest.cannotRead)
+        let status = await setup.status()
+        #expect(permission ? status.unreachable.count == 1 : status.trouble == .reader)
 
         await setup.reader.setBroken(false)
         for number in 0..<5 { try setup.write("\(number).png", "이제 된다") }

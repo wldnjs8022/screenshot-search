@@ -229,7 +229,11 @@ import ShotCore
 
     var statusLine: String {
         let counts = status.counts
-        if status.cannotRead { return "글자 읽기를 시작할 수 없습니다. 앱을 다시 켜 주세요." }
+        switch status.trouble {
+        case .reader: return "글자 읽기를 시작할 수 없습니다. 앱을 다시 켜 주세요."
+        case .library(let message): return "읽은 글자를 저장할 수 없습니다. \(message)"
+        case nil: break
+        }
         if !status.unreachable.isEmpty { return "스크린샷 폴더를 열 수 없습니다" }
         if counts.waiting == 0 { return counts.total == 0 ? "아직 읽은 스크린샷이 없습니다" : "스크린샷 \(counts.read.formatted())장" }
         let progress = "\(counts.total.formatted())장 중 \(counts.read.formatted())장 읽음"

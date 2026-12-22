@@ -2,13 +2,20 @@ import Foundation
 
 /// 폴더를 지켜보며 새 스크린샷을 읽어 라이브러리에 넣는다. 한 번에 한 장씩, 최근 것부터 읽는다.
 public actor Indexer {
+    /// 이미지 탓도 폴더 탓도 아닌 문제. 읽기를 멈추고, 다음에 폴더를 훑을 때 다시 해 본다.
+    public enum Trouble: Sendable, Equatable {
+        /// 글자 읽기 프로세스를 켤 수 없다.
+        case reader
+        /// 색인에 쓸 수 없다. 디스크가 꽉 찼거나 파일이 깨졌다.
+        case library(String)
+    }
+
     public struct Status: Sendable, Equatable {
         public var counts = LibraryCounts()
         public var isReading = false
         /// 지금 열 수 없는 폴더. 외장 디스크가 빠졌거나 권한이 없을 때다. 전에 읽은 글자는 그대로 둔다.
         public var unreachable: Set<Int64> = []
-        /// 글자 읽기 프로세스를 켤 수 없어서 멈췄다. 다음에 폴더를 훑을 때 다시 해 본다.
-        public var cannotRead = false
+        public var trouble: Trouble?
         /// 요즘 한 장을 읽는 데 걸린 시간. 남은 시간을 어림할 때 쓴다.
         public var secondsPerImage: Double?
         public init() {}
@@ -61,10 +68,9 @@ public actor Indexer {
         while true {
             if needsScan {
                 needsScan = false
-                status.cannotRead = false
                 await scanFolders()
             }
-            if !status.cannotRead, let job = try? await library.nextJob(skipping: status.unreachable) {
+            if let job = await nextJob() {
                 status.isReading = true
                 await read(job)
                 await publish()
@@ -83,16 +89,25 @@ public actor Indexer {
     }
 
     private func scanFolders() async {
-        guard let folders = try? await library.folders() else { return }
+        status.trouble = nil
         status.unreachable = []
-        for folder in folders {
-            do {
-                try await library.reconcile(folder: folder.id, with: try scanner.scan(folder))
-            } catch {
-                status.unreachable.insert(folder.id)
+        do {
+            for folder in try await library.folders() {
+                guard let files = try? scanner.scan(folder) else { status.unreachable.insert(folder.id); continue }
+                try await library.reconcile(folder: folder.id, with: files)
             }
+        } catch {
+            status.trouble = .library(error.localizedDescription)
         }
         await publish()
+    }
+
+    private func nextJob() async -> Library.Job? {
+        guard status.trouble == nil else { return nil }
+        do { return try await library.nextJob(skipping: status.unreachable) } catch {
+            status.trouble = .library(error.localizedDescription)
+            return nil
+        }
     }
 
     private func read(_ job: Library.Job) async {
@@ -102,7 +117,11 @@ public actor Indexer {
             status.secondsPerImage = status.secondsPerImage.map { $0 * 0.9 + seconds * 0.1 } ?? seconds
         }
         do {
-            try await library.save(try await reader.read(job.url), for: job)
+            let reading = try await reader.read(job.url)
+            do { try await library.save(reading, for: job) } catch {
+                status.trouble = .library(error.localizedDescription)
+                try? await library.putBack(job)
+            }
         } catch Worker.Failure.unreadable {
             try? await library.giveUp(on: job)
         } catch Worker.Failure.notPermitted {
@@ -112,7 +131,7 @@ public actor Indexer {
         } catch {
             // 프로세스가 죽었거나 너무 오래 걸렸다. 이미지 탓이면 횟수를 센 채로 두고 다시 해 본다.
             guard await !reader.isWorking() else { return }
-            status.cannotRead = true
+            status.trouble = .reader
             try? await library.putBack(job)
         }
     }
