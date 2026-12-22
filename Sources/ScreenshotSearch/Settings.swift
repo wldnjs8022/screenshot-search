@@ -65,16 +65,20 @@ import SwiftUI
     func deleteEverything() { Task { await change { try await self.library.deleteEverything() } } }
 
     private func change(_ body: () async throws -> Void) async {
+        problem = nil
+        do { try await body() } catch { problem = "바꾸지 못했습니다. \(error.localizedDescription)" }
+        // 중간에 실패했어도 이미 바뀐 것은 화면에 맞춘다.
         do {
-            try await body()
             folders = try await library.folders()
             try await indexer.watch()
-            problem = nil
-            for folder in folders { contents[folder.id] = try? await indexer.count(in: folder.path) }
         } catch {
-            problem = "바꾸지 못했습니다. \(error.localizedDescription)"
+            problem = "폴더 목록을 읽지 못했습니다. \(error.localizedDescription)"
         }
+        await count()
     }
+
+    /// 폴더마다 이미지를 센다. 그동안 찍은 것도 들어가도록 설정 창을 열 때마다 부른다.
+    func count() async { for folder in folders { contents[folder.id] = try? await indexer.count(in: folder.path) } }
 
     // MARK: 단축키와 로그인
 

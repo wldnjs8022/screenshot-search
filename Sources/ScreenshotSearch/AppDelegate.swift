@@ -112,6 +112,7 @@ import SwiftUI
             window.center()
             settingsWindow = window
         }
+        Task { await settings.count() }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
