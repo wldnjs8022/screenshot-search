@@ -126,7 +126,7 @@ struct Finder {
         }
         guard changed else { return Findings() }
         // 화면에 "‘모니터’로 찾았습니다"라고 적으므로 그 말로 찾은 것이 먼저다. 다음으로 비슷한 말이 든 것은 그 뒤에 둔다.
-        let best = try findAllWords(Query(reading.joined(separator: " "))).ids, known = Set(best)
+        let best = try findAllWords(Query(pieces: reading)).ids, known = Set(best)
         let others = try ranked(matching: Self.and(expressions)).filter { !known.contains($0) }
         guard let first = best.first ?? others.first else { return Findings() }
         if best.isEmpty {
@@ -150,7 +150,8 @@ struct Finder {
         for id in ids {
             try Task.checkCancellation()
             guard let text = try readableText(id) else { continue }
-            let prepared = SearchText(document: text).keys()
+            // 숫자가 든 말은 고치지 않으므로, 붙여 쓴 번호를 덧붙인 것은 볼 필요가 없다.
+            let prepared = SearchText(text).keys()
             guard let near = Typo.closest(to: word, in: prepared, allowing: best) else { continue }
             if near.distance < best { best = near.distance; found = [:] }
             for range in near.ranges {
@@ -266,10 +267,14 @@ struct Query {
     /// 이보다 많은 단어는 보지 않는다. 열두 단어가 모두 있는 화면이면 충분히 좁다.
     static let maximumWords = 12
 
-    init(_ text: String) {
+    init(_ text: String) { self.init(text, pieces: text.split(whereSeparator: \.isWhitespace).map(String.init)) }
+
+    /// 이미 나눈 단어로 만든다. "user_naem"을 고친 "user name"은 안에 빈칸이 있어도 한 단어다.
+    init(pieces: [String]) { self.init(pieces.joined(separator: " "), pieces: pieces) }
+
+    private init(_ text: String, pieces: [String]) {
         self.text = text
-        let parts = text.split(whereSeparator: \.isWhitespace).prefix(Self.maximumWords).map { (typed: String($0), keys: SearchText(String($0)).keys().scalars) }
-            .filter { !$0.keys.isEmpty }
+        let parts = pieces.prefix(Self.maximumWords).map { (typed: $0, keys: SearchText($0).keys().scalars) }.filter { !$0.keys.isEmpty }
         typedWords = parts.map(\.typed)
         words = parts.map(\.keys)
         joined = SearchText(text).keys().scalars
@@ -420,7 +425,9 @@ enum Typo {
                 current.start[row] = start
             }
             let cost = current.cost[length], start = current.start[length]
-            if cost < best {
+            // 빈칸으로 끝나는 말은 없다. 빈칸 앞에서 끝낸 것보다 나을 수도 없다.
+            if text[column] == " " {
+            } else if cost < best {
                 best = cost
                 found = start <= column ? [start..<(column + 1)] : []
             } else if cost == best, best <= limit, found.count < 8, start <= column {

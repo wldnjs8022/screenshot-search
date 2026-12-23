@@ -25,6 +25,7 @@ private func makeLibrary(_ texts: [String]) async throws -> (Library, Int64) {
 }
 
 private func names(_ results: SearchResults) -> [String] { results.results.map { $0.shot.url.deletingPathExtension().lastPathComponent } }
+private func marks(_ results: SearchResults) -> [String] { results.results.flatMap { result in result.highlights.map { String(result.shot.lines[$0.line].text[$0.range]) } } }
 
 @Suite struct SearchTests {
     @Test func findsTwoSyllableWords() async throws {
@@ -208,11 +209,65 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
         #expect(try await !library.search(text).results.isEmpty)
     }
 
+    /// 글이 단어로 끝나고, 붙여 쓴 번호가 그 뒤에 덧붙은 화면. 고친 말이 끝의 빈칸까지 물고 가서 앱이 죽던 적이 있다.
+    @Test(arguments: [("주문 확인\n대표전화 1588-1234\n오늘 배송완료", "주문 배송완료요", "주문 배송완료"),
+                      ("010-1234-5678\n예금주 확인\n입금 비밀번호", "예금주 비밀번호가", "예금주 비밀번호"),
+                      ("Server password reset\nUpdated 2026.12.22\nCheck your connection", "password connections", "password connection")])
+    func correctedWordsEndWithALetter(_ text: String, _ query: String, _ reading: String) async throws {
+        let (library, _) = try await makeLibrary([text])
+        let found = try await library.search(query)
+        #expect(found.kind == .corrected && found.reading == reading, "\(found.reading ?? "없음")")
+        #expect(marks(found) == reading.split(separator: " ").map(String.init))
+    }
+
+    /// 어떤 화면에서 무엇을 어떻게 잘못 쳐도 죽지 않고, 결과마다 맞은 곳을 글 안에 표시한다.
+    @Test(arguments: UInt64(1)...6) func randomSearchesStayInsideTheText(_ seed: UInt64) async throws {
+        var dice = SplitMix(state: seed)
+        let words = ["비밀번호", "배송완료", "예금주", "주문", "확인", "영업시간", "고객센터", "와이파이", "회의실 예약", "요금표", "김치찌개", "모니터", "케이크", "환율", "않습니다", "Wi-Fi", "GPT-4",
+                     "README.md", "user_name", "password", "connection", "server", "invoice", "meeting", "AI", "16 GB"]
+        let numbers = ["010-1234-5678", "1588-1234", "2026.12.22", "110-123-456789", "1,234,500원", "3.5", "404"]
+        let odd = ["½", "1½", "℅", "㎧", "ﷺ", "㈜", "①", "🙂", "é", "e\u{301}", "東京", "ㅋㅋ", "·", "…", "\u{200B}", "ＡＢ１２", "\u{1112}\u{1161}\u{11AB}"]
+        let keys = Array("ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔㅁㄴㅇㄹㅎㅗㅓㅏㅣㅋㅌㅊㅍㅠㅜㅡqwertyuiopasdfghjklzxcvbnm".unicodeScalars)
+        func pick<T>(_ list: [T]) -> T { list[Int.random(in: 0..<list.count, using: &dice)] }
+        func chance(_ percent: Int) -> Bool { Int.random(in: 0..<100, using: &dice) < percent }
+        func mistyped(_ word: String) -> String {
+            var typed: [Unicode.Scalar] = []
+            for scalar in word.precomposedStringWithCanonicalMapping.unicodeScalars { Hangul.forEachKey(of: scalar) { typed.append($0) } }
+            for _ in 0..<(chance(70) ? 1 : 2) where !typed.isEmpty {
+                let place = Int.random(in: 0..<typed.count, using: &dice)
+                switch Int.random(in: 0..<5, using: &dice) {
+                case 0: typed.remove(at: place)
+                case 1: typed[place] = pick(keys)
+                case 2: typed.insert(pick(keys), at: place)
+                case 3: typed.swapAt(place, typed.count - 1)
+                default: typed.append(pick(keys))
+                }
+            }
+            return String(scalars: Hangul.compose(typed))
+        }
+        let screens = (0..<30).map { _ in
+            (0..<Int.random(in: 1...10, using: &dice)).map { _ in (chance(65) ? pick(words) : chance(60) ? pick(numbers) : pick(odd)) + pick([" ", " ", "\n", "\n", "-", ".", "/", ""]) }.joined()
+        }
+        let (library, _) = try await makeLibrary(screens)
+        for _ in 0..<400 {
+            let there = pick(screens).split(whereSeparator: \.isWhitespace).map(String.init)
+            guard let last = there.last else { continue }
+            let query = (0..<Int.random(in: 1...3, using: &dice)).map { _ in
+                let word = chance(40) ? last : pick(there)
+                return chance(60) ? mistyped(word) : word
+            }.joined(separator: " ")
+            let found = try await library.search(query)
+            if Query(query).isTooShort { continue }
+            for result in found.results {
+                #expect(!result.highlights.isEmpty, "[\(query)] \(result.shot.lines.map(\.text))")
+                for mark in result.highlights { #expect(!result.shot.lines[mark.line].text[mark.range].isEmpty, "[\(query)]") }
+            }
+        }
+    }
+
     @Test func marksWhatMatched() async throws {
         let (library, _) = try await makeLibrary(["오전 10시에 위내\n시경 검사\n요금 표를 보세요"])
-        func marked(_ query: String) async throws -> [String] {
-            try await library.search(query).results.flatMap { result in result.highlights.map { String(result.shot.lines[$0.line].text[$0.range]) } }
-        }
+        func marked(_ query: String) async throws -> [String] { marks(try await library.search(query)) }
         #expect(try await marked("위내시경") == ["위내", "시경"])
         #expect(try await marked("요금표") == ["요금 표"])
         #expect(try await marked("요금ㅍ") == ["요금 표"])
@@ -222,9 +277,7 @@ private func names(_ results: SearchResults) -> [String] { results.results.map {
     /// 이어진 말이 있으면 그것만, 떨어져 있으면 단어마다 표시한다. 시계나 가격의 5까지 칠하지 않는다.
     @Test func marksThePhraseWhenItIsThere() async throws {
         let (library, _) = try await makeLibrary(["오후 3:45\n총 1,250개\n아이폰 5 케이스\n15,900원", "이 글은 이번 일정\n이 사진을 저장\n전화 010-1234-5678"])
-        func marked(_ query: String) async throws -> [String] {
-            try await library.search(query).results.flatMap { result in result.highlights.map { String(result.shot.lines[$0.line].text[$0.range]) } }
-        }
+        func marked(_ query: String) async throws -> [String] { marks(try await library.search(query)) }
         #expect(try await marked("아이폰 5") == ["아이폰 5"])
         #expect(try await marked("케이스 아이폰") == ["아이폰", "케이스"])
         #expect(try await marked("이 사진") == ["이 사진"])

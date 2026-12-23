@@ -19,10 +19,13 @@ enum Highlighter {
         for word in words {
             var start = 0
             while found < limit, let range = prepared.scalars.firstRange(of: word, from: start) {
-                let first = Int(prepared.origin[range.lowerBound]), last = Int(prepared.origin[range.upperBound - 1])
+                // 덧붙인 번호 앞의 빈칸은 원문에 자리가 없다.
+                let places = range.map { Int(prepared.origin[$0]) }.filter(marked.indices.contains)
                 // 줄이 바뀐 곳까지 칠하지 않도록 실제로 맞은 글자만 표시한다.
-                for position in range { marked[Int(prepared.origin[position])] = true }
-                if first < last { for position in first...last where [" ", "-", ",", "."].contains(scalars[position]) { marked[position] = true } }
+                for place in places { marked[place] = true }
+                if let first = places.first, let last = places.last, first < last {
+                    for place in first...last where [" ", "-", ",", "."].contains(scalars[place]) { marked[place] = true }
+                }
                 found += 1
                 start = range.upperBound
             }
