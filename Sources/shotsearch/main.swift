@@ -76,7 +76,7 @@ func index(_ arguments: Arguments) async throws {
         try await library.addFolder(URL(filePath: path, directoryHint: .isDirectory), includingEveryImage: arguments.flags.contains("--every-image"))
     }
     guard try await !library.folders().isEmpty else { throw Problem("먼저 폴더를 알려주세요: shotsearch index <폴더>") }
-    let indexer = Indexer(library: library, reader: worker())
+    let indexer = Indexer(library: library, reader: worker(), patience: .seconds(3_600))
     let progress = Task {
         guard isatty(STDERR_FILENO) == 1 else { return }
         for await status in indexer.updates where status.isReading {

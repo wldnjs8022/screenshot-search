@@ -115,11 +115,40 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
         #expect(turned.width == 300 && turned.height == 900)
     }
 
+    /// 읽는 사이에 이름이 바뀌어도 그대로 읽는다. 파이프는 연 사람만 읽을 수 있으므로, 주소로 다시 열면 아무것도 읽지 못한다.
+    @Test func renamingWhileReadingLosesNothing() throws {
+        let folder = try TemporaryFolder(), pipe = folder.file("a.png").path, later = folder.file("새 이름.png").path
+        try draw([("이름이 바뀐 화면", x: 60, y: 60)], width: 900, height: 300, size: 40, to: folder.file("원본.png"))
+        let data = try Data(contentsOf: folder.file("원본.png"))
+        try #require(mkfifo(pipe, 0o600) == 0)
+        Thread.detachNewThread {
+            // 읽는 쪽이 열 때까지 여기서 기다린다.
+            let file = open(pipe, O_WRONLY)
+            _ = fcntl(file, F_SETNOSIGPIPE, 1)
+            rename(pipe, later)
+            try? FileHandle(fileDescriptor: file, closeOnDealloc: true).write(contentsOf: data)
+        }
+        #expect(try TextReader.read(URL(filePath: pipe)).lines.map(\.text) == ["이름이 바뀐 화면"])
+    }
+
+    /// 글자를 찾는 동안 파일을 열어 두면, 읽는 내내 외장 디스크를 꺼낼 수 없다.
+    @Test func closesTheFileBeforeLookingForText() throws {
+        let folder = try TemporaryFolder(), name = "\(UUID().uuidString).png"
+        try draw([("열린 파일", x: 60, y: 60)], width: 900, height: 300, size: 40, to: folder.file(name))
+        var pieces = 0
+        _ = try TextReader.read(folder.file(name)) {
+            pieces += 1
+            var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            #expect(!(0..<256).contains { fcntl($0, F_GETPATH, &path) == 0 && String(cString: path).hasSuffix(name) })
+        }
+        #expect(pieces == 1)
+    }
+
     @Test func brokenFilesAreErrors() throws {
         let folder = try TemporaryFolder()
         try Data("그림이 아님".utf8).write(to: folder.file("a.png"))
         #expect(throws: TextReader.Failure.notAnImage) { try TextReader.read(folder.file("a.png")) }
-        #expect(throws: TextReader.Failure.notAnImage) { try TextReader.read(folder.file("없음.png")) }
+        #expect(throws: TextReader.Failure.couldNotOpen) { try TextReader.read(folder.file("없음.png")) }
     }
 }
 
@@ -193,7 +222,7 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
         let tool = Bundle(for: TemporaryFolder.self).bundleURL.deletingLastPathComponent().appending(path: "shotsearch")
         let worker = Worker(executable: tool)
         #expect(try await worker.read(file).lines.map(\.text) == ["진료 예약 확인"])
-        await #expect(throws: Worker.Failure.unreadable(.notAnImage)) { try await worker.read(folder.file("없음.png")) }
+        await #expect(throws: Worker.Failure.unreadable(.couldNotOpen)) { try await worker.read(folder.file("없음.png")) }
         #expect(await worker.isWorking())
         #expect(try await worker.read(file).lines.count == 1)
     }

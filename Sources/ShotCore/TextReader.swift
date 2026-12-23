@@ -10,19 +10,28 @@ import Vision
 public enum TextReader {
     public enum Failure: String, Error, Codable {
         case notAnImage, tooLarge, outOfMemory, couldNotRecognize
+        /// 파일을 열거나 끝까지 읽지 못했다. 이름이 바뀌었거나, 디스크가 빠졌거나, 네트워크가 끊겼을 수 있다.
+        case couldNotOpen
         /// macOS가 이 폴더를 읽게 해 주지 않았다. 파일 탓이 아니다.
         case notPermitted
     }
 
-    private static let maximumPixels = 200_000_000
+    private static let maximumPixels = 200_000_000, maximumBytes = 1_000_000_000
 
     /// 큰 이미지는 여러 조각으로 읽는다. `progress`는 한 조각을 마칠 때마다 부른다.
     public static func read(_ url: URL, progress: () -> Void = {}) throws -> Reading {
         let file = open(url.path(percentEncoded: false), O_RDONLY)
-        guard file >= 0 else { throw errno == EPERM ? Failure.notPermitted : .notAnImage }
-        close(file)
+        guard file >= 0 else { throw errno == EPERM ? Failure.notPermitted : .couldNotOpen }
+        // 연 파일에서 끝까지 읽어 둔다. 주소를 넘기면 ImageIO가 그림을 풀 때 다시 여는데, 그 사이에 이름이 바뀌었으면 오류 없이 빈 그림을 준다.
+        // 그러면 글자가 없는 이미지로 적히고 다시는 읽지 않는다. 스크린샷이 생기자마자 이름을 바꾸는 프로그램이 있다.
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(file, &info) == 0, info.st_size <= maximumBytes else { throw Failure.tooLarge }
+        guard let data = try? handle.readToEnd() else { throw Failure.couldNotOpen }
+        // 글자를 찾는 동안 열어 두면 외장 디스크를 꺼낼 수 없다.
+        try? handle.close()
 
-        let (image, scale) = try load(url)
+        let (image, scale) = try load(data)
         let side = Int(1280 * scale), overlap = Int(80 * scale)
         var pieces: [[TextLine]] = []
         for rows in cuts(image.height, side: side, overlap: overlap) {
@@ -59,8 +68,8 @@ public enum TextReader {
     }
 
     /// 이미지와, 화면 1포인트가 몇 픽셀인지.
-    private static func load(_ url: URL) throws -> (CGImage, scale: Double) {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+    private static func load(_ data: Data) throws -> (CGImage, scale: Double) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0

@@ -1,29 +1,40 @@
 import CoreServices
 import Foundation
 import ImageIO
+import Synchronization
 
 /// 폴더 안의 스크린샷 파일을 훑는다. 하위 폴더, 숨김 파일, 심볼릭 링크는 보지 않는다.
-public struct FolderScanner {
+///
+/// 디스크가 대답하지 않으면 부른 스레드가 몇 분이고 멈춘다. 그래도 되는 곳에서 불러야 하고, 여러 곳에서 한꺼번에 불러도 된다.
+public final class FolderScanner: Sendable {
     private static let extensions: Set = ["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "webp", "gif", "bmp"]
     /// macOS, 휴대폰, CleanShot X, Shottr가 붙이는 이름.
     private static let names = ["스크린샷", "Screenshot", "Screen Shot", "CleanShot", "SCR-20", "SCR_20"]
 
     /// 파일을 열어 봐야 아는 것은 한 번만 확인한다.
-    private var opened: [Int64: (modified: Double, isScreenshot: Bool)] = [:]
+    private let opened = Mutex<[Int64: (modified: Double, isScreenshot: Bool)]>([:])
     /// 모든 이미지를 넣던 폴더. '스크린샷만'으로 바꾼 직후에는, 목록에 있다고 해서 스크린샷인 것은 아니다.
-    private var tookEveryImage: Set<Int64> = []
+    private let tookEveryImage = Mutex<Set<Int64>>([])
+    private let before: @Sendable (Folder) -> Void
 
-    public init() {}
+    /// `before`는 폴더를 훑기 전에 부른다. 시험에서 대답하지 않는 디스크를 흉내 낼 때 쓴다.
+    public init(before: @escaping @Sendable (Folder) -> Void = { _ in }) { self.before = before }
 
     /// 폴더를 열 수 없으면 오류를 낸다. 빈 폴더로 착각하면 색인이 모두 지워진다.
     /// `known`은 이미 목록에 있는 파일이다.
-    public mutating func scan(_ folder: Folder, known: [FileStamp] = []) throws -> [FileStamp] {
+    public func scan(_ folder: Folder, known: [FileStamp] = []) throws -> [FileStamp] {
+        before(folder)
         let images = try Self.images(in: folder.path)
-        if folder.includesEveryImage { tookEveryImage.insert(folder.id); return images }
-        return screenshots(among: images, in: folder.path, known: tookEveryImage.remove(folder.id) == nil ? known : [])
+        // 디스크를 이 폴더 자리에 바로 붙여 쓰다가 떼면 빈 폴더가 남는다. 이미지를 모두 지운 것이 아니라 디스크가 없는 것이다.
+        if let disk = folder.disk, disk != Self.disk(of: folder.path), !known.isEmpty, Set(images.map(\.path)).isDisjoint(with: known.map(\.path)) {
+            throw CocoaError(.fileReadUnknown)
+        }
+        if folder.includesEveryImage { _ = tookEveryImage.withLock { $0.insert(folder.id) }; return images }
+        let isSwitched = tookEveryImage.withLock { $0.remove(folder.id) } != nil
+        return screenshots(among: images, in: folder.path, known: isSwitched ? [] : known)
     }
 
-    mutating func screenshots(among images: [FileStamp], in folder: String, known: [FileStamp]) -> [FileStamp] {
+    func screenshots(among images: [FileStamp], in folder: String, known: [FileStamp]) -> [FileStamp] {
         let names = Set(known.map(\.path)), numbers = Set(known.map(\.file))
         return images.filter { image in
             // 열어 볼 수 없으면 전에 스크린샷으로 알아본 것인지로 정한다. 빼면 읽어 둔 글자가 지워진다.
@@ -32,9 +43,22 @@ public struct FolderScanner {
     }
 
     /// 폴더를 고를 때 보여줄 숫자.
-    public mutating func count(in path: String) throws -> (screenshots: Int, images: Int) {
+    public func count(in path: String) throws -> (screenshots: Int, images: Int) {
         let images = try Self.images(in: path)
         return (images.count { isScreenshot($0, at: (path as NSString).appendingPathComponent($0.path)) == true }, images.count)
+    }
+
+    /// 이 폴더가 들어 있는 디스크가 붙은 자리.
+    static func disk(of path: String) -> String? {
+        var info = statfs()
+        guard statfs(path, &info) == 0 else { return nil }
+        return withUnsafePointer(to: &info.f_mntonname) { $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) } }
+    }
+
+    /// 파일을 끝까지 읽어 본다. 디스크가 대답하지 않으면 돌아오지 않는다.
+    static func readThrough(_ url: URL) {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return }
+        while let part = try? file.read(upToCount: 1 << 20), !part.isEmpty {}
     }
 
     private static func images(in folder: String) throws -> [FileStamp] {
@@ -54,17 +78,17 @@ public struct FolderScanner {
     }
 
     /// 열어 봐야 아는데 열 수 없으면 nil. iCloud에만 있거나, 훑는 사이에 디스크가 빠진 것이다.
-    private mutating func isScreenshot(_ stamp: FileStamp, at path: String) -> Bool? {
+    private func isScreenshot(_ stamp: FileStamp, at path: String) -> Bool? {
         let name = stamp.path.precomposedStringWithCanonicalMapping
         if Self.names.contains(where: name.hasPrefix) { return true }
         // macOS가 찍은 파일에는 이 표시가 붙는다. 이름을 바꿔도 남는다.
         if getxattr(path, "com.apple.metadata:kMDItemIsScreenCapture", nil, 0, 0, XATTR_NOFOLLOW) >= 0 { return true }
         // 표시는 다른 기기를 거치면 떨어진다. 아이폰과 맥의 스크린샷은 파일 안에도 "Screenshot"이라고 적혀 있다.
         guard !stamp.isOnlyInCloud else { return nil }
-        if let known = opened[stamp.file], known.modified == stamp.modified { return known.isScreenshot }
+        if let known = opened.withLock({ $0[stamp.file] }), known.modified == stamp.modified { return known.isScreenshot }
         let result = Self.saysScreenshot(URL(filePath: path))
         guard result || access(path, R_OK) == 0 else { return nil }
-        opened[stamp.file] = (stamp.modified, result)
+        opened.withLock { $0[stamp.file] = (stamp.modified, result) }
         return result
     }
 
@@ -81,24 +105,27 @@ public struct FolderScanner {
 /// 하위 폴더에서 일어난 일은 전하지 않는다. 데스크탑 아래에서 빌드라도 돌면 쉬지 않고 훑게 된다.
 final class FolderWatcher: @unchecked Sendable {
     private final class Action {
-        private let folder: String?
+        private let folder: String
         let run: @Sendable () -> Void
 
-        init(_ path: String, _ run: @escaping @Sendable () -> Void) {
-            folder = realpath(path, nil).map { resolved in defer { free(resolved) }; return String(cString: resolved).lowercased() }
+        init(_ folder: String, _ run: @escaping @Sendable () -> Void) {
+            self.folder = folder.lowercased()
             self.run = run
         }
 
         func concerns(_ path: String, _ flags: FSEventStreamEventFlags) -> Bool {
             let unsure = kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged
-            guard let folder, flags & UInt32(unsure) == 0 else { return true }
+            guard flags & UInt32(unsure) == 0 else { return true }
             return (path.hasSuffix("/") ? String(path.dropLast()) : path).lowercased() == folder
         }
     }
     private var stream: FSEventStreamRef?
 
+    /// 없는 폴더면 nil. 없는 폴더에 걸어 둔 감시는 나중에 폴더가 생겨도 조용할 수 있다.
     init?(path: String, changed: @escaping @Sendable () -> Void) {
-        var context = FSEventStreamContext(version: 0, info: Unmanaged.passRetained(Action(path, changed)).toOpaque(), retain: nil,
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passRetained(Action(String(cString: resolved), changed)).toOpaque(), retain: nil,
                                            release: { $0.map { Unmanaged<Action>.fromOpaque($0).release() } }, copyDescription: nil)
         let flags = kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagWatchRoot
         stream = FSEventStreamCreate(nil, { _, info, count, paths, flags, _ in

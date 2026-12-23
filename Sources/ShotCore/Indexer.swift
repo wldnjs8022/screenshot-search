@@ -28,30 +28,33 @@ public actor Indexer {
     private let report: AsyncStream<Status>.Continuation
     private let library: Library
     private let reader: any ImageReader
-    private var scanner = FolderScanner()
+    private let scanner: FolderScanner
+    private var looks: [Int64: Look] = [:]
+    /// 읽는 데 너무 오래 걸린 이미지. 이미지 탓인지 디스크 탓인지는 다음에 훑을 때 안다.
+    private var suspects: [Int64: Library.Job] = [:]
+    private var isWatching = false
     private var watchers: [Int64: (path: String, watcher: FolderWatcher)] = [:]
     private var status = Status()
     private var needsScan = false
     private var work: Task<Void, Never>?
     private var resting: Task<Void, Never>?
-    private let restAfter: Duration
+    private let restAfter: Duration, patience: Duration
 
-    public init(library: Library, reader: any ImageReader, restAfter: Duration = .seconds(60)) {
+    /// 폴더를 훑는 데 `patience`보다 오래 걸리면 다른 폴더부터 본다.
+    public init(library: Library, reader: any ImageReader, scanner: FolderScanner = FolderScanner(), restAfter: Duration = .seconds(60), patience: Duration = .seconds(3)) {
         self.library = library
         self.reader = reader
+        self.scanner = scanner
         self.restAfter = restAfter
+        self.patience = patience
         (updates, report) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
     /// 폴더 목록이 바뀌었을 때, 그리고 창을 열거나 디스크를 꽂았을 때처럼 신호 없이 바뀐 것이 있을 만할 때 부른다.
     public func watch() async throws {
+        isWatching = true
         let folders = try await library.folders()
-        // 없는 폴더에 걸어 둔 감시는 나중에 폴더가 생겨도 조용할 수 있어서 다시 건다.
-        watchers = watchers.filter { id, old in folders.contains { $0.id == id && $0.path == old.path } && !status.unreachable.contains(id) }
-        for folder in folders where watchers[folder.id] == nil {
-            guard let watcher = FolderWatcher(path: folder.path, changed: { [weak self] in Task { await self?.scan() } }) else { continue }
-            watchers[folder.id] = (folder.path, watcher)
-        }
+        watchers = watchers.filter { id, old in folders.contains { $0.id == id && $0.path == old.path } }
         scan()
     }
 
@@ -64,7 +67,9 @@ public actor Indexer {
     }
 
     /// 고르려는 폴더에 스크린샷과 이미지가 몇 장 있는지.
-    public func count(in path: String) throws -> (screenshots: Int, images: Int) { try scanner.count(in: path) }
+    public nonisolated func count(in path: String) async throws -> (screenshots: Int, images: Int) {
+        try await withCheckedThrowingContinuation { done in Self.queue.async { done.resume(with: Result { try self.scanner.count(in: path) }) } }
+    }
 
     public func waitUntilDone() async { while let work { await work.value } }
 
@@ -94,18 +99,70 @@ public actor Indexer {
     }
 
     private func scanFolders() async {
+        let missing = status.unreachable
         status.trouble = nil
         status.unreachable = []
         do {
-            for folder in try await library.folders() {
-                let known = try await library.files(in: folder.id)
-                guard let files = try? scanner.scan(folder, known: known) else { status.unreachable.insert(folder.id); continue }
+            let folders = try await library.folders()
+            looks = looks.filter { id, _ in folders.contains { $0.id == id } }
+            for folder in folders {
+                // 다시 나타난 폴더에는 감시도 다시 건다.
+                let needsWatcher = isWatching && (watchers[folder.id] == nil || missing.contains(folder.id))
+                let suspect = suspects.removeValue(forKey: folder.id)
+                guard let files = await files(in: folder, known: try await library.files(in: folder.id), suspect: suspect?.url, needsWatcher) else {
+                    status.unreachable.insert(folder.id)
+                    if let suspect { try await library.putBack(suspect) }
+                    continue
+                }
                 if try await library.reconcile(folder: folder.id, with: files) { status.changes += 1 }
             }
         } catch {
             status.trouble = .library(error.localizedDescription)
         }
         await publish()
+    }
+
+    /// 폴더 하나를 훑는 일. 외장 디스크나 네트워크 폴더가 대답하지 않으면 언제 끝날지 모르므로, 이 액터가 아닌 스레드에서 한다.
+    private struct Look {
+        let folder: Folder
+        var files: Result<[FileStamp], any Error>?
+        var waiting: CheckedContinuation<Void, Never>?
+    }
+    private static let queue = DispatchQueue(label: "screenshot-search.scan", qos: .userInitiated, attributes: .concurrent)
+
+    /// 폴더를 열 수 없거나 너무 오래 걸리면 nil. 오래 걸린 것은 끝나는 대로 다시 불러서 그때 받은 것을 준다.
+    private func files(in folder: Folder, known: [FileStamp], suspect: URL?, _ needsWatcher: Bool) async -> [FileStamp]? {
+        if looks[folder.id]?.folder != folder {
+            looks[folder.id] = Look(folder: folder)
+            let scanner = scanner, changed: @Sendable () -> Void = { [weak self] in Task { await self?.scan() } }
+            Self.queue.async {
+                // 감시부터 건다. 훑은 뒤에 걸면 그 사이에 생긴 파일을 놓친다.
+                let watcher = needsWatcher ? FolderWatcher(path: folder.path, changed: changed) : nil
+                // 파일 목록은 외워 둔 것으로 나올 수 있다. 디스크가 멈췄는지는 내용을 읽어 봐야 안다.
+                if let suspect { FolderScanner.readThrough(suspect) }
+                let files = Result { try scanner.scan(folder, known: known) }
+                Task { await self.took(files, watcher, from: folder) }
+            }
+            let limit = Task { try await Task.sleep(for: patience); stopWaiting(for: folder) }
+            await withCheckedContinuation { looks[folder.id]?.waiting = $0 }
+            limit.cancel()
+        }
+        guard let files = looks[folder.id]?.files else { return nil }
+        looks[folder.id] = nil
+        return try? files.get()
+    }
+
+    private func took(_ files: Result<[FileStamp], any Error>, _ watcher: FolderWatcher?, from folder: Folder) {
+        // 기다리는 동안 폴더를 옮겼거나 설정을 바꿨으면 버린다.
+        guard looks[folder.id]?.folder == folder else { return }
+        if let watcher { watchers[folder.id] = (folder.path, watcher) }
+        looks[folder.id]?.files = files
+        if looks[folder.id]?.waiting == nil { scan() } else { stopWaiting(for: folder) }
+    }
+
+    private func stopWaiting(for folder: Folder) {
+        looks[folder.id]?.waiting?.resume()
+        looks[folder.id]?.waiting = nil
     }
 
     private func nextJob() async -> Library.Job? {
@@ -129,21 +186,21 @@ public actor Indexer {
                 status.trouble = .library(error.localizedDescription)
                 try? await library.putBack(job)
             }
-        } catch Worker.Failure.unreadable(let problem) {
+        } catch Worker.Failure.unreadable(.notAnImage), Worker.Failure.unreadable(.tooLarge) {
+            try? await library.giveUp(on: job)
+        } catch Worker.Failure.unreadable(.couldNotOpen) {
             // 읽는 사이에 디스크를 뺐거나 파일을 옮겼을 수 있다. 그것까지 포기로 적으면 다시 꽂아도 읽지 않는다. 폴더부터 다시 본다.
             // 세어 둔 횟수는 그대로 둔다. 목록에는 있는데 열리지는 않는 이상한 디스크에서 끝없이 되풀이하지 않는다.
-            guard Self.isThere(job.url) else { needsScan = true; return }
-            // 이미지는 열었는데 글자를 못 읽었으면, 다른 이미지도 모두 못 읽는 상태인지 본다.
-            if problem == .notAnImage || problem == .tooLarge { try? await library.giveUp(on: job) }
-            // 다른 것은 읽을 수 있으면 횟수를 센 채로 두고 다시 해 본다. 잠깐 안 된 것일 수 있다.
-            else if await !reader.isWorking() { await stop(at: job) }
+            needsScan = true
         } catch Worker.Failure.notPermitted {
             // 이미지마다 포기로 적으면 권한을 다시 줘도 읽지 않게 된다. 이 폴더만 건너뛴다.
             status.unreachable.insert(job.folder)
             try? await library.putBack(job)
         } catch {
-            // 프로세스가 죽었거나 너무 오래 걸렸다. 이미지 탓이면 횟수를 센 채로 두고 다시 해 본다.
-            if await !reader.isWorking() { await stop(at: job) }
+            // 글자를 못 찾았거나, 프로세스가 죽었거나, 너무 오래 걸렸다. 다른 이미지도 모두 못 읽는 상태인지 본다.
+            // 아니면 횟수를 센 채로 두고 다시 해 본다. 잠깐 안 된 것일 수 있다.
+            guard await reader.isWorking() else { return await stop(at: job) }
+            if case Worker.Failure.tookTooLong = error { suspects[job.folder] = job; needsScan = true }
         }
     }
 
@@ -151,10 +208,6 @@ public actor Indexer {
     private func stop(at job: Library.Job) async {
         status.trouble = .reader
         try? await library.putBack(job)
-    }
-
-    private static func isThere(_ url: URL) -> Bool {
-        FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) && !CloudFile.isAt(url)
     }
 
     private func publish() async {

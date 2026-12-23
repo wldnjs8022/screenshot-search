@@ -59,6 +59,8 @@ public struct Folder: Sendable, Identifiable, Equatable {
     public let path: String
     /// 스크린샷이 아닌 이미지도 모두 넣는다.
     public var includesEveryImage: Bool
+    /// 폴더를 고를 때 그 폴더가 들어 있던 디스크가 붙은 자리.
+    public let disk: String?
 
     public var url: URL { URL(filePath: path, directoryHint: .isDirectory) }
 }

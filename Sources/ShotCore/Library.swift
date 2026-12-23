@@ -84,6 +84,10 @@ public actor Library {
               path TEXT NOT NULL UNIQUE,
               every_image INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS disk(
+              folder INTEGER PRIMARY KEY REFERENCES folder(id) ON DELETE CASCADE,
+              path TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS shot(
               id INTEGER PRIMARY KEY,
               folder INTEGER NOT NULL REFERENCES folder(id) ON DELETE CASCADE,
@@ -130,8 +134,8 @@ public actor Library {
     // MARK: 폴더
 
     public func folders() throws -> [Folder] {
-        try database.rows("SELECT id, path, every_image FROM folder ORDER BY id") {
-            Folder(id: $0.integer(0), path: $0.text(1) ?? "", includesEveryImage: $0.integer(2) != 0)
+        try database.rows("SELECT id, folder.path, every_image, disk.path FROM folder LEFT JOIN disk ON disk.folder = id ORDER BY id") {
+            Folder(id: $0.integer(0), path: $0.text(1) ?? "", includesEveryImage: $0.integer(2) != 0, disk: $0.text(3))
         }
     }
 
@@ -153,13 +157,20 @@ public actor Library {
             INSERT INTO folder(path, every_image) VALUES(?1, ?2)
             ON CONFLICT(path) DO UPDATE SET every_image = excluded.every_image
             """, .text(path), .integer(includingEveryImage ? 1 : 0))
+        // 이미 있던 폴더면 처음 고를 때의 것을 둔다. 지금은 디스크가 빠져 있을 수 있다.
+        if let disk = FolderScanner.disk(of: path) {
+            try database.run("INSERT OR IGNORE INTO disk(folder, path) SELECT id, ?2 FROM folder WHERE path = ?1", .text(path), .text(disk))
+        }
         return try folders().first { $0.path == path }!
     }
 
     /// 옮기거나 이름을 바꾼 폴더를 다시 골랐다. 자리만 바꾸고 읽어 둔 글자는 그대로 둔다. 파일이 같으면 다시 읽지 않는다.
     public func moveFolder(_ id: Int64, to url: URL) throws {
         if let same = try folder(at: url), same.id != id { return try removeFolder(id) }
-        try database.run("UPDATE folder SET path = ?2 WHERE id = ?1", .integer(id), .text(url.standardizedFileURL.path(percentEncoded: false)))
+        let path = url.standardizedFileURL.path(percentEncoded: false)
+        try database.run("UPDATE folder SET path = ?2 WHERE id = ?1", .integer(id), .text(path))
+        try database.run("DELETE FROM disk WHERE folder = ?1", .integer(id))
+        if let disk = FolderScanner.disk(of: path) { try database.run("INSERT INTO disk(folder, path) VALUES(?1, ?2)", .integer(id), .text(disk)) }
     }
 
     public func removeFolder(_ id: Int64) throws {
