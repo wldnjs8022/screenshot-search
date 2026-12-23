@@ -10,6 +10,8 @@ public struct FolderScanner {
 
     /// 파일을 열어 봐야 아는 것은 한 번만 확인한다.
     private var opened: [Int64: (modified: Double, isScreenshot: Bool)] = [:]
+    /// 모든 이미지를 넣던 폴더. '스크린샷만'으로 바꾼 직후에는, 목록에 있다고 해서 스크린샷인 것은 아니다.
+    private var tookEveryImage: Set<Int64> = []
 
     public init() {}
 
@@ -17,22 +19,22 @@ public struct FolderScanner {
     /// `known`은 이미 목록에 있는 파일이다.
     public mutating func scan(_ folder: Folder, known: [FileStamp] = []) throws -> [FileStamp] {
         let images = try Self.images(in: folder.path)
-        return folder.includesEveryImage ? images : screenshots(among: images, in: folder.path, known: known)
+        if folder.includesEveryImage { tookEveryImage.insert(folder.id); return images }
+        return screenshots(among: images, in: folder.path, known: tookEveryImage.remove(folder.id) == nil ? known : [])
     }
 
     mutating func screenshots(among images: [FileStamp], in folder: String, known: [FileStamp]) -> [FileStamp] {
         let names = Set(known.map(\.path)), numbers = Set(known.map(\.file))
         return images.filter { image in
-            // iCloud에만 있는 파일은 열어 볼 수 없다. 전에 스크린샷으로 알아본 것이면 그대로 둔다. 빼면 읽어 둔 글자가 지워진다.
-            if image.isOnlyInCloud, names.contains(image.path) || numbers.contains(image.file) { return true }
-            return isScreenshot(image, at: (folder as NSString).appendingPathComponent(image.path))
+            // 열어 볼 수 없으면 전에 스크린샷으로 알아본 것인지로 정한다. 빼면 읽어 둔 글자가 지워진다.
+            isScreenshot(image, at: (folder as NSString).appendingPathComponent(image.path)) ?? (names.contains(image.path) || numbers.contains(image.file))
         }
     }
 
     /// 폴더를 고를 때 보여줄 숫자.
     public mutating func count(in path: String) throws -> (screenshots: Int, images: Int) {
         let images = try Self.images(in: path)
-        return (images.count { isScreenshot($0, at: (path as NSString).appendingPathComponent($0.path)) }, images.count)
+        return (images.count { isScreenshot($0, at: (path as NSString).appendingPathComponent($0.path)) == true }, images.count)
     }
 
     private static func images(in folder: String) throws -> [FileStamp] {
@@ -51,15 +53,17 @@ public struct FolderScanner {
         return images
     }
 
-    private mutating func isScreenshot(_ stamp: FileStamp, at path: String) -> Bool {
+    /// 열어 봐야 아는데 열 수 없으면 nil. iCloud에만 있거나, 훑는 사이에 디스크가 빠진 것이다.
+    private mutating func isScreenshot(_ stamp: FileStamp, at path: String) -> Bool? {
         let name = stamp.path.precomposedStringWithCanonicalMapping
         if Self.names.contains(where: name.hasPrefix) { return true }
         // macOS가 찍은 파일에는 이 표시가 붙는다. 이름을 바꿔도 남는다.
         if getxattr(path, "com.apple.metadata:kMDItemIsScreenCapture", nil, 0, 0, XATTR_NOFOLLOW) >= 0 { return true }
         // 표시는 다른 기기를 거치면 떨어진다. 아이폰과 맥의 스크린샷은 파일 안에도 "Screenshot"이라고 적혀 있다.
-        guard !stamp.isOnlyInCloud else { return false }
+        guard !stamp.isOnlyInCloud else { return nil }
         if let known = opened[stamp.file], known.modified == stamp.modified { return known.isScreenshot }
         let result = Self.saysScreenshot(URL(filePath: path))
+        guard result || access(path, R_OK) == 0 else { return nil }
         opened[stamp.file] = (stamp.modified, result)
         return result
     }

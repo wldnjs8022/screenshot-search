@@ -303,7 +303,10 @@ private struct Setup {
         while try await library.search("공복 혈당").results.isEmpty, ContinuousClock.now - start < .seconds(10) { try await Task.sleep(for: .milliseconds(20)) }
         let elapsed = ContinuousClock.now - start
         print("새 스크린샷이 검색되기까지 \(elapsed)")
-        #expect(elapsed < .seconds(3))
+        // 다른 일로 바쁜 맥에서는 글자 읽기 프로세스를 켜는 데만 몇 초가 걸린다.
+        var load = 0.0
+        getloadavg(&load, 1)
+        #expect(elapsed < .seconds(load < Double(ProcessInfo.processInfo.activeProcessorCount) ? 3 : 10))
     }
 }
 
@@ -370,6 +373,36 @@ private struct Setup {
         try await library.reconcile(folder: folder, with: kept)
         #expect(Set(try await library.search("요금").results.map(\.shot.url.lastPathComponent)) == ["새 이름.PNG", "IMG_0075.PNG"])
         #expect(try await library.counts().read == 2)
+    }
+
+    /// 훑는 사이에 디스크가 빠지면 파일을 열어 볼 수 없다. 스크린샷이 아니라고 적어 두면, 다시 꽂아도 앱을 껐다 켤 때까지 빠진다.
+    @Test func doesNotJudgeWhatItCannotOpen() async throws {
+        let place = try TemporaryFolder(), library = try Library(at: nil), files = FileManager.default
+        let sample = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../eval/images/img-001.png").standardizedFileURL
+        let screenshots: Set = ["IMG_0001.PNG", "IMG_0002.PNG"]
+        for name in screenshots { try files.copyItem(at: sample, to: place.file(name)) }
+        try Data("x").write(to: place.file("여행.PNG"))
+        func setReadable(_ readable: Bool) throws { for name in try files.contentsOfDirectory(atPath: place.url.path) { chmod(place.file(name).path, readable ? 0o600 : 0) } }
+        func names(_ stamps: [FileStamp]) -> Set<String> { Set(stamps.map { $0.path.precomposedStringWithCanonicalMapping }) }
+
+        var folder = try await library.addFolder(place.url)
+        var earlier = FolderScanner(), scanner = FolderScanner()
+        let known = try earlier.scan(folder)
+        #expect(names(known) == screenshots)
+        try setReadable(false)
+        #expect(names(try scanner.scan(folder, known: known)) == screenshots, "알던 것은 그대로 둔다")
+        #expect(try scanner.scan(folder).isEmpty, "모르던 것은 아직 넣지 않는다")
+        try setReadable(true)
+        #expect(names(try scanner.scan(folder)) == screenshots, "열 수 있게 되면 다시 본다")
+
+        // 모든 이미지를 넣다가 스크린샷만으로 바꾸면, 목록에 있다고 해서 스크린샷인 것은 아니다.
+        folder = try await library.addFolder(place.url, includingEveryImage: true)
+        scanner = FolderScanner()
+        let everything = try scanner.scan(folder)
+        #expect(names(everything) == screenshots.union(["여행.PNG"]))
+        try setReadable(false)
+        #expect(try scanner.scan(try await library.addFolder(place.url), known: everything).isEmpty)
+        try setReadable(true)
     }
 }
 

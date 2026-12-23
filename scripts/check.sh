@@ -17,6 +17,10 @@ together 시험 "./scripts/test.sh" 앱 "./scripts/make-app.sh"
 together 점수 "dist/shotsearch eval" 부품 "dist/ScreenshotSearch.app/Contents/MacOS/ScreenshotSearch --self-test eval .build/pictures"
 cat .build/check-점수.log
 
+# curl을 켜거나 주소를 조각내어 이으면 만든 파일에는 흔적이 남지 않는다. 그래서 소스부터 본다.
+if grep -rnE 'URL\(string|URLComponents|URLRequest|URLSession|NSURL\(|AsyncImage|NWConnection|NetService|import +(Network|WebKit|CFNetwork)|CFStream|CFHTTP|socket\(|://|curl' Sources; then
+  echo "네트워크를 쓰는 것으로 보이는 코드가 있습니다."; exit 1
+fi
 for binary in dist/shotsearch dist/ScreenshotSearch.app/Contents/MacOS/ScreenshotSearch; do
   # Data(contentsOf:)에 웹 주소를 주는 것은 파일을 여는 것과 기호가 같다. 그래서 쓰는 프레임워크와 들어 있는 주소도 본다. 애플 주소는 서명 인증서에 들어간다.
   if { nm -u $binary; otool -L $binary; strings -a $binary } | grep -v 'apple\.com' | grep -E '_(socket|connect|getaddrinfo|nw_.*|CFSocket.*|CFStreamCreatePairWithSocket.*|OBJC_CLASS_\$_NSURL(Session|Connection|Download).*|\$s7Network.*)$|/(WebKit|Network|CFNetwork)\.framework/|(https?|wss?|ftp)://'; then
