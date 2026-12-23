@@ -544,6 +544,34 @@ private func marks(_ results: SearchResults) -> [String] { results.results.flatM
         #expect(try raw.rows("SELECT v FROM words_config WHERE k = 'secure-delete'") { $0.integer(0) } == [1])
     }
 
+    /// 많이 지울 때는 색인에 지웠다고 표시만 하고 다시 짠다. 표시만 남고 조각이 그대로면, 이어 붙여서 비밀번호를 읽을 수 있다.
+    /// 남는지는 장수에 따라 다르다. 글마다 다른 두 글자를 넣어 두고, 지운 글의 것이 파일에 남았는지 바이트로 찾는다.
+    @Test(arguments: [60, 220, 700], ["files", "folder", "all"]) func noPiecesStayInTheIndex(_ count: Int, _ way: String) async throws {
+        let place = try TemporaryFolder(), file = place.file("library.sqlite"), library = try Library(at: file)
+        let folder = try await library.addFolder(URL(filePath: "/가짜")).id
+        let stamps = (0..<count).map { stamp("\($0).png", file: Int64($0)) }
+        // 색인은 앞 조각과 겹치는 앞부분을 줄여 적으므로, 첫 글자는 빼고 찾는다.
+        func mark(_ number: Int) -> [Unicode.Scalar] { [0x4E00 + number, 0x6000 + number % 97, 0x7000 + number / 97].map { Unicode.Scalar($0)! } }
+        func remaining() throws -> [Int] {
+            let bytes = try Data(contentsOf: file)
+            return (0..<count).filter { bytes.range(of: Data(String(scalars: mark($0).dropFirst()).utf8)) != nil }
+        }
+        try await library.reconcile(folder: folder, with: stamps)
+        var dice = SplitMix(state: 1)
+        while let job = try await library.nextJob() {
+            let words = (0..<Int.random(in: 5...60, using: &dice)).map { _ in "낱말\(Int.random(in: 0..<900, using: &dice))" }
+            try await library.save(reading(String(scalars: mark(Int(job.url.deletingPathExtension().lastPathComponent)!)) + " " + words.joined(separator: " ")), for: job)
+        }
+        try Database(path: file.path(percentEncoded: false)).execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        #expect(try remaining().count == count, "지우기 전에는 모두 보여야 시험이 뜻이 있다")
+        switch way {
+        case "files": try await library.reconcile(folder: folder, with: Array(stamps.prefix(count / 4)))
+        case "folder": try await library.removeFolder(folder)
+        default: try await library.deleteEverything()
+        }
+        #expect(try remaining() == (way == "files" ? Array(0..<(count / 4)) : []))
+    }
+
     /// 색인이 깨져서 지울 수 없으면 빠져나갈 길이 없다. 그때도 "모두 지우기"는 되어야 한다.
     @Test func aDamagedIndexCanBeEmptied() async throws {
         let place = try TemporaryFolder(), file = place.file("library.sqlite"), path = file.path(percentEncoded: false)
@@ -559,7 +587,7 @@ private func marks(_ results: SearchResults) -> [String] { results.results.flatM
         let handle = try FileHandle(forWritingTo: file)
         try handle.write(contentsOf: bytes)
         try handle.close()
-        try raw.execute("PRAGMA user_version = 2")  // 다른 연결이 쓰면 라이브러리도 파일을 다시 읽는다.
+        try raw.execute("PRAGMA user_version = \(Library.version)")  // 다른 연결이 쓰면 라이브러리도 파일을 다시 읽는다.
 
         try await library.deleteEverything()
         #expect(try await library.counts().total == 0)
@@ -639,7 +667,7 @@ private func marks(_ results: SearchResults) -> [String] { results.results.flatM
         #expect(try !problem().isHopeless, "다른 프로그램이 쓰는 중")
         try other.execute("ROLLBACK; PRAGMA user_version = 99")
         #expect(try problem().isHopeless, "더 새로운 앱의 색인")
-        try other.execute("PRAGMA user_version = 2; ALTER TABLE shot DROP COLUMN recipe")
+        try other.execute("PRAGMA user_version = \(Library.version); ALTER TABLE shot DROP COLUMN recipe")
         #expect(try problem().isHopeless, "모양이 다른 색인")
 
         Library.remove(at: file)
@@ -692,6 +720,20 @@ private func marks(_ results: SearchResults) -> [String] { results.results.flatM
         let raw = try Database(path: file.path(percentEncoded: false))
         try raw.execute("DELETE FROM words; PRAGMA user_version = 0")
         #expect(names(try await Library(at: file).search("요금")) == ["a"])
+
+        // 예전 앱이 많이 지우면서 색인에 남긴 조각도 없앤다.
+        func hasTraces() throws -> Bool { try Data(contentsOf: file).range(of: Data("ωжѯ".utf8)) != nil }
+        try raw.execute("""
+            INSERT INTO words(words, rank) VALUES('secure-delete', 0);
+            INSERT INTO words(rowid, keys) VALUES(99, 'ωжѯ');
+            DELETE FROM words WHERE rowid = 99;
+            PRAGMA user_version = \(Library.version - 1);
+            VACUUM;
+            PRAGMA wal_checkpoint(TRUNCATE);
+            """)
+        #expect(try hasTraces())
+        #expect(names(try await Library(at: file).search("요금")) == ["a"])
+        #expect(try !hasTraces())
         try raw.execute("PRAGMA user_version = 99")
         #expect(throws: DatabaseError.self) { try Library(at: file) }
     }

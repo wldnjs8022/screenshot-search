@@ -10,7 +10,8 @@ public actor Library {
     private var database: Database
     private var needsCleaning = true
     /// 표의 모양이나 글자를 다듬는 규칙(`SearchText`, `Hangul.keys`)이 바뀌면 올린다. 이미지를 다시 읽지 않고 색인만 새로 만든다.
-    private static let version: Int64 = 2
+    /// 2까지는 많이 지웠을 때 지운 글자의 조각이 색인에 남을 수 있었다.
+    static let version: Int64 = 3
     /// 읽는 방법이 바뀌면 올린다. 낮은 숫자로 읽어 둔 이미지는 다음에 열 때 다시 읽는다.
     public static let recipe = 1
     /// 긴 글을 붙여 넣으면 앞부분만 본다.
@@ -333,12 +334,13 @@ public actor Library {
     }
 
     /// 글쇠 색인에서 한 장씩 흔적 없이 지우면 한 장에 몇 ms씩 걸려서, 몇천 장이면 그동안 검색이 멈춘다.
-    /// 많이 지울 때는 지웠다고 표시만 해 두고 색인을 한 번에 다시 짠다. 트랜잭션 안에서 부르고, 끝나면 `clean`을 부른다.
+    /// 많이 지울 때는 지웠다고 표시만 해 두고 색인을 처음부터 다시 짠다. 트랜잭션 안에서 부르고, 끝나면 `clean`을 부른다.
+    /// `optimize`는 색인의 모양에 따라 아무 일도 하지 않을 때가 있다. 그러면 지운 글자의 조각이 표시만 붙은 채 남는다.
     private func erase(_ count: Int, _ body: () throws -> Void) throws {
         guard count > 100 else { return try body() }
         try database.execute("INSERT INTO words(words, rank) VALUES('secure-delete', 0)")
         try body()
-        try database.execute("INSERT INTO words(words) VALUES('optimize'); INSERT INTO words(words, rank) VALUES('secure-delete', 1)")
+        try database.execute("INSERT INTO words(words) VALUES('rebuild'); INSERT INTO words(words, rank) VALUES('secure-delete', 1)")
     }
 
     /// 지운 내용이 파일에 남지 않게 한다. 못 했으면 다음에 폴더를 훑을 때 다시 한다.
