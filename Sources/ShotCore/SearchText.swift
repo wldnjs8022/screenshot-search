@@ -2,7 +2,7 @@ import Foundation
 
 /// 검색하기 좋게 다듬은 글자. 글자마다 원문의 어디에서 왔는지 기억해서, 맞은 곳을 원문에 표시할 수 있다.
 ///
-/// 원문은 NFC로 정리된 문자열이라고 본다. `origin`은 그 문자열의 유니코드 스칼라 위치다.
+/// `origin`은 원문을 NFC로 정리한 문자열의 유니코드 스칼라 위치다.
 struct SearchText {
     typealias Scalar = Unicode.Scalar
 
@@ -15,13 +15,13 @@ struct SearchText {
     ///
     /// 한글에 붙은 빈칸은 없앤다. "요금 표"와 "요금표"가 같아지고, 줄이 바뀌며 갈라진 단어도 이어진다.
     /// 영어 단어 사이의 빈칸은 남긴다. 다만 Wi-Fi와 wifi, GPT-4와 gpt4, 16 GB와 16gb는 같은 말로 본다.
-    init(_ text: String) { self.init(folded: Self.fold(text)) }
+    init(_ text: String) { self.init(folded: Self.fold(text.precomposedStringWithCanonicalMapping)) }
 
     private init(folded: SearchText) {
-        scalars.reserveCapacity(folded.scalars.count)
-        origin.reserveCapacity(folded.scalars.count)
+        reserveCapacity(folded.scalars.count)
         var gap = false
-        for (index, scalar) in folded.scalars.enumerated() {
+        for index in folded.scalars.indices {
+            let scalar = folded.scalars[index]
             if Self.isWordScalar(scalar) {
                 if gap, let last = scalars.last, !Hangul.isHangul(last), !Hangul.isHangul(scalar) {
                     let isNumber = Self.isDigit(scalar), isHyphenated = index > 1 && Self.isHyphen(folded.scalars[index - 1]) && Self.isWordScalar(folded.scalars[index - 2])
@@ -41,8 +41,8 @@ struct SearchText {
         }
     }
 
-    /// 이미지에서 읽은 글. 전화번호와 계좌번호는 이음표 없이 쳐도 찾도록, 붙여 쓴 것을 뒤에 덧붙인다.
-    /// "3-5"나 "10-20"까지 붙이면 35를 찾을 때 나오므로 일곱 자리부터 한다.
+    /// 이미지에서 읽어 저장해 둔 글. 저장할 때 NFC로 정리했으므로 다시 하지 않는다. 치는 동안 글쇠마다 수천 개를 비교하기 때문이다.
+    /// 전화번호와 계좌번호는 이음표 없이 쳐도 찾도록, 붙여 쓴 것을 뒤에 덧붙인다.
     /// 검색어에는 빈칸 두 개가 이어지지 않으므로, 덧붙인 것에 걸쳐서 맞는 일은 없다.
     init(document text: String) {
         let folded = Self.fold(text), letters = folded.scalars
@@ -55,7 +55,7 @@ struct SearchText {
                 if Self.isDigit(letters[end]) { digits += 1 }
                 end += 1
             }
-            if digits >= 7, digits < end - start {
+            if digits >= Self.shortestNumber, digits < end - start {
                 append(" ", from: (origin.last ?? 0) + 1)
                 append(" ", from: folded.origin[start] - 1)
                 for place in start..<end where Self.isDigit(letters[place]) { append(letters[place], from: folded.origin[place]) }
@@ -64,14 +64,22 @@ struct SearchText {
         }
     }
 
+    /// 검색어의 긴 번호를 붙여 쓴 것. 010-1234-5678은 01012345678이 된다. 바뀌는 것이 없으면 nil.
+    static func joiningNumbers(in query: String) -> String? {
+        let joined = query.replacing(/[0-9]+(?:[-.][0-9]+)+/) { match in
+            let digits = match.output.filter(\.isNumber)
+            return digits.count >= shortestNumber ? digits : String(match.output)
+        }
+        return joined == query ? nil : joined
+    }
+    /// "3-5"나 "10-20"까지 붙이면 35를 찾을 때 나온다.
+    private static let shortestNumber = 7
+
     /// 한글을 글쇠 단위로 푼 것. 색인과 검색어 비교는 모두 이 모양으로 한다.
     func keys() -> SearchText {
         var result = SearchText()
-        result.scalars.reserveCapacity(scalars.count * 3)
-        result.origin.reserveCapacity(scalars.count * 3)
-        for (index, scalar) in scalars.enumerated() {
-            Hangul.forEachKey(of: scalar) { result.append($0, from: origin[index]) }
-        }
+        result.reserveCapacity(scalars.count * 3)
+        for index in scalars.indices { Hangul.forEachKey(of: scalars[index]) { result.append($0, from: origin[index]) } }
         return result
     }
 
@@ -103,15 +111,22 @@ struct SearchText {
         !startsWord(at: range.lowerBound) && range.dropFirst().contains(where: startsWord)
     }
 
-    private mutating func append(_ scalar: Scalar, from position: Int32) {
+    @inline(__always) private mutating func append(_ scalar: Scalar, from position: Int32) {
         scalars.append(scalar)
         origin.append(position)
     }
 
+    private mutating func reserveCapacity(_ count: Int) {
+        scalars.reserveCapacity(count)
+        origin.reserveCapacity(count)
+    }
+
     private static func fold(_ text: String) -> SearchText {
         var result = SearchText()
-        for (index, scalar) in text.precomposedStringWithCanonicalMapping.unicodeScalars.enumerated() {
-            let position = Int32(index)
+        result.reserveCapacity(text.utf8.count)
+        var position: Int32 = -1
+        for scalar in text.unicodeScalars {
+            position += 1
             switch scalar.value {
             case 0x41...0x5A:
                 result.append(Scalar(scalar.value + 32)!, from: position)

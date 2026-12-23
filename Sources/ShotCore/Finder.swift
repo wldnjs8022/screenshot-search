@@ -22,6 +22,14 @@ struct Findings {
     var words: [[Unicode.Scalar]] = []
     /// 친 단어 가운데 어느 이미지에도 없는 것.
     var missing: [String] = []
+
+    func adding(_ more: Findings, upTo limit: Int) -> Findings {
+        var result = self
+        let known = Set(ids)
+        result.ids = Array((ids + more.ids.filter { !known.contains($0) }).prefix(limit))
+        result.words += more.words
+        return result
+    }
 }
 
 /// 검색 순서와 순위를 정한다.
@@ -50,17 +58,20 @@ struct Finder {
         // "ㄴ비"처럼 낱자가 섞인 말이 "팬 비"의 글자 중간에서만 맞았으면, 자판을 바꿔 제대로 맞는 것(sql)이 있는지 먼저 본다.
         let maySuitOtherLayout = typed.unicodeScalars.contains(where: Hangul.isLetter)
         var poor: Findings?
-        func search(_ query: Query, _ kind: MatchKind) throws -> Findings? {
+        func search(_ query: Query, _ kind: MatchKind, onlyIfWhole: Bool = false) throws -> Findings? {
             let (ids, closest) = try findAllWords(query)
-            guard let closest else { return nil }
+            guard let closest, !onlyIfWhole || closest <= .words else { return nil }
             let found = Findings(ids: ids, kind: kind, reading: query.text, words: query.words)
             if closest < .loose || !maySuitOtherLayout { return found }
             poor = poor ?? found
             return nil
         }
-        if let found = try search(query, .asTyped) { return found }
+        var found = try search(query, .asTyped)
+        // 번호를 이음표로 나눠 쳤으면, 화면에 붙여 쓴 것도 함께 찾는다.
+        if let joined = SearchText.joiningNumbers(in: typed), let more = try search(Query(joined), .asTyped) { found = found?.adding(more, upTo: limit) ?? more }
+        if let found { return found }
         for other in others { if let found = try search(other, .otherLayout) { return found } }
-        if let mixed = try readByWord(typed), let found = try search(Query(mixed), .otherLayout) { return found }
+        if let mixed = try readByWord(typed), let found = try search(Query(mixed.text), .otherLayout, onlyIfWhole: mixed.isUnsure) { return found }
         if let poor { return poor }
         guard correctsTypos else { return Findings() }
 
@@ -70,9 +81,9 @@ struct Finder {
             let found = try findCorrected(query, corrections)
             if !found.ids.isEmpty { return found }
         }
-        var found = try findSomeWords(query, corrections)
-        found.missing = zip(query.typedWords, query.words).filter { corrections[$0.1]?.isEmpty == true }.map(\.0)
-        return found
+        var some = try findSomeWords(query, corrections)
+        some.missing = zip(query.typedWords, query.words).filter { corrections[$0.1]?.isEmpty == true }.map(\.0)
+        return some
     }
 
     // MARK: 1, 2단계 — 모든 단어
@@ -93,10 +104,11 @@ struct Finder {
     }
 
     /// 단어마다 색인에 있는 쪽 자판으로 읽는다. "slack dkffla"도 "님차 알림"도 "slack 알림"이다.
-    private func readByWord(_ text: String) throws -> String? {
+    /// 두 글자짜리로 바꿔 읽은 것은 미덥지 않다. "먀"는 ai일 수 있지만, "쵸"를 cy로 읽고 cycle을 찾아 주면 안 된다.
+    private func readByWord(_ text: String) throws -> (text: String, isUnsure: Bool)? {
         let words = text.split(whereSeparator: \.isWhitespace).prefix(Query.maximumWords).map(String.init)
         let read = try words.map { word in try Hangul.readings(ofWord: word).first { try exists(SearchText($0).keys().scalars) } ?? word }
-        return read == words ? nil : read.joined(separator: " ")
+        return read == words ? nil : (read.joined(separator: " "), zip(words, read).contains { $0 != $1 && $1.count < 3 })
     }
 
     // MARK: 3단계 — 오타
@@ -219,7 +231,8 @@ struct Finder {
     }
 
     private func exists(_ word: [Scalar]) throws -> Bool {
-        try !database.rows("SELECT 1 FROM words WHERE words MATCH ?1 LIMIT 1", [.text(Self.quoted(word))]) { $0.integer(0) }.isEmpty
+        guard let expression = try expression(for: word) else { return false }
+        return try !database.rows("SELECT 1 FROM words WHERE words MATCH ?1 LIMIT 1", [.text(expression)]) { $0.integer(0) }.isEmpty
     }
 
     private func readableText(_ id: Int64) throws -> String? {
@@ -367,11 +380,14 @@ enum Typo {
             // 아랫줄의 글쇠는 윗줄의 두 글쇠 사이에 있다.
             for (upper, lower) in zip(rows, rows.dropFirst()) { for (place, key) in lower.enumerated() { pair(key, upper[place]); pair(key, upper[place + 1]) } }
         }
-        for sounds in ["ㄱㄲㅋ", "ㄷㄸㅌ", "ㅂㅃㅍ", "ㅈㅉㅊ", "ㅅㅆㄷㅈㅊㅌ", "ㅇㅎ", "ㅐㅔㅒㅖ", "ㅔㅡ", "ㅑㅛ", "aeiouy", "csz", "ck"] {
+        for sounds in ["ㄱㄲㅋ", "ㄷㄸㅌ", "ㅂㅃㅍ", "ㅈㅉㅊ", "ㅅㅆ", "ㅇㅎ", "ㅐㅔㅒㅖ", "ㅔㅡ", "ㅑㅛ", "aeiouy", "csz", "ck"] {
             for a in sounds.unicodeScalars { for b in sounds.unicodeScalars where a != b { pair(a, b) } }
         }
         return result
     }()
+    /// 받침에서는 모두 같은 소리가 난다("꼿"과 "꽃"). 첫소리에서는 다르다("계단"과 "계산").
+    private static let sameAsFinal: Set<Scalar> = ["ㅅ", "ㅆ", "ㄷ", "ㅈ", "ㅊ", "ㅌ"]
+    private static func isFinal(_ index: Int, in keys: [Scalar]) -> Bool { index + 1 == keys.count || !Hangul.isVowel(keys[index + 1]) }
 
     /// 하나 더 들어갈 만한 글쇠. 옆 글쇠와 함께 눌렸거나("모니터ㅓ"), 있으나 없으나 비슷하게 들린다("설겆이"와 "설거지", "역활"과 "역할").
     private static func isLikelyExtra(_ index: Int, in word: [Scalar]) -> Bool {
@@ -414,7 +430,12 @@ enum Typo {
             for row in 1...length {
                 let typed = word[row - 1], other = text[column]
                 var cost = previous.cost[row - 1], start = previous.start[row - 1]
-                if typed != other { cost += isShort && cost < limit && confusable[typed]?.contains(other) != true ? 2 : 1 }
+                if typed != other {
+                    // 이미 한도를 넘은 자리에서는 따지지 않는다. 가장 많이 도는 곳이다.
+                    let isLikely = !isShort || cost >= limit || confusable[typed]?.contains(other) == true
+                        || sameAsFinal.contains(typed) && sameAsFinal.contains(other) && isFinal(row - 1, in: word) && isFinal(column, in: text)
+                    cost += isLikely ? 1 : 2
+                }
                 if previous.cost[row] + 1 < cost { cost = previous.cost[row] + 1; start = previous.start[row] }
                 if current.cost[row - 1] + extra[row - 1] < cost { cost = current.cost[row - 1] + extra[row - 1]; start = current.start[row - 1] }
                 if row > 1, column > 0, word[row - 1] == text[column - 1], word[row - 2] == text[column], older.cost[row - 2] + 1 < cost {

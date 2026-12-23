@@ -112,31 +112,45 @@ private func marks(_ results: SearchResults) -> [String] { results.results.flatM
 
     /// 주문번호나 금액을 찾는 사람에게 다른 번호를 보여주면 안 된다.
     @Test func findsOtherSpellings() async throws {
-        let (library, _) = try await makeLibrary(["Wi-Fi 설정", "모델 GPT-4 사용", "메모리 16 GB", "전화 010-1234-5678", "계좌 110-123-456789", "JR東日本 노선", "2026.12.22 회의"])
+        let (library, _) = try await makeLibrary(["Wi-Fi 설정", "모델 GPT-4 사용", "메모리 16 GB", "전화 010-1234-5678", "계좌 110-987-654321", "JR東日本 노선", "2026.12.22 회의"])
         for (query, expected) in [("wifi", "0"), ("wi-fi", "0"), ("wi fi", "0"), ("gpt4", "1"), ("gpt 4", "1"), ("gpt-4", "1"), ("16gb", "2"), ("01012345678", "3"), ("1234-5678", "3"),
-                                  ("010 1234", "3"), ("110123456789", "4"), ("jr", "5"), ("東日", "5"), ("2026-12-22", "6"), ("2026/12/22", "6")] {
+                                  ("010 1234", "3"), ("110987654321", "4"), ("jr", "5"), ("東日", "5"), ("2026-12-22", "6"), ("2026/12/22", "6")] {
             let found = try await library.search(query, correctingTypos: false)
             #expect(names(found) == [expected] && found.kind == .asTyped, "\(query)")
             #expect(!(found.results.first?.highlights.isEmpty ?? true), "\(query)가 어디에 있는지 표시한다")
         }
     }
 
+    /// 이음표로 나눠 쳐도 화면에 붙여 쓴 번호를 찾는다. 나눠 쓴 화면도 함께 나온다. 짧은 숫자는 붙이지 않는다.
+    @Test func findsNumbersWrittenTogether() async throws {
+        let (library, _) = try await makeLibrary(["전화 01012345678", "연락처 010-1234-5678", "계좌 110123456789", "3.5 버전", "35 버전", "전화 010 1234 5678"])
+        for (query, expected) in [("010-1234-5678", ["0", "1", "5"]), ("010.1234.5678", ["0", "1", "5"]), ("계좌 110-123-456789", ["2"]), ("3.5", ["3"]), ("010-1234", ["0", "1", "5"])] {
+            let found = try await library.search(query, correctingTypos: false)
+            #expect(Set(names(found)) == Set(expected) && found.kind == .asTyped, "\(query) → \(names(found))")
+            #expect(found.results.allSatisfy { !$0.highlights.isEmpty }, "\(query)")
+        }
+    }
+
     /// 한/영 자판이 섞인 검색어와, 우연히 온전한 한글이 된 영어 단어.
     @Test func readsEachWordOnItsOwnKeyboard() async throws {
-        let (library, _) = try await makeLibrary(["slack 알림 설정", "git push 오류", "disk 용량 부족", "sql 문법", "팬 비교", "요금 안내"])
+        let (library, _) = try await makeLibrary(["slack 알림 설정", "git push 오류", "disk 용량 부족", "sql 문법", "팬 비교", "요금 안내", "AI 서비스", "DB 연결"])
         for (query, reading, expected) in [("slack dkffla", "slack 알림", "0"), ("님차 알림", "slack 알림", "0"), ("햣", "git", "1"), ("햣 오류", "git 오류", "1"), ("야나", "disk", "2"),
-                                           ("야나 용량", "disk 용량", "2"), ("ㄴ비", "sql", "3"), ("DYRMA", "요금", "5")] {
+                                           ("야나 용량", "disk 용량", "2"), ("ㄴ비", "sql", "3"), ("DYRMA", "요금", "5"),
+                                           ("먀", "ai", "6"), ("먀 서비스", "ai 서비스", "6"), ("유 연결", "db 연결", "7")] {
             let found = try await library.search(query)
             #expect(names(found).first == expected && found.reading == reading && found.kind == .otherLayout, "\(query) → \(found.reading ?? "그대로") \(names(found))")
         }
         // 색인에 있는 말은 그대로 읽는다.
         #expect(try await library.search("팬 비").kind == .asTyped)
+        // "요금 표"를 잘못 친 "요금 쵸"를 "요금 cy"로 읽고 cycle이나 policy를 보여주지 않는다.
+        let (other, _) = try await makeLibrary(["요금 billing cycle", "요금 policy 안내"])
+        #expect(try await other.search("요금 쵸").kind != .otherLayout)
     }
 
     /// 화면에 없는 말을 비슷하게 생긴 다른 말로 바꾸지 않는다. 같은 말을 다르게 적은 것은 찾는다.
     @Test func correctsOnlyLikelySlips() async throws {
-        let (library, _) = try await makeLibrary(["고객센터 문의", "이름과 주소", "바위 언덕", "당근 케이크", "꽃다발 주문", "모니터 추천", "separate files"])
-        for query in ["문어", "여름", "가위"] { #expect(try await library.search(query).results.isEmpty, "\(query)") }
+        let (library, _) = try await makeLibrary(["고객센터 문의", "이름과 주소", "바위 언덕", "당근 케이크", "꽃다발 주문", "모니터 추천", "separate files", "계산 결과", "내 자랑"])
+        for query in ["문어", "여름", "가위", "계단", "사랑"] { #expect(try await library.search(query).results.isEmpty, "\(query)") }
         for (query, reading) in [("케익", "케이크"), ("꼿다발", "꽃다발"), ("모니커", "모니터"), ("seperate", "separate")] {
             let found = try await library.search(query)
             #expect(found.reading == reading, "\(query)")
@@ -652,15 +666,17 @@ private func marks(_ results: SearchResults) -> [String] { results.results.flatM
     }
 
     /// 다른 프로그램이 쓰는 중이면 기다린다. 바로 실패하면 멀쩡한 색인을 열 수 없다고 하게 된다.
-    @Test func waitsForSomeoneWriting() async throws {
+    @Test func waitsForSomeoneWriting() throws {
         let place = try TemporaryFolder(), file = place.file("library.sqlite")
         _ = try Library(at: file)
-        let other = try Database(path: file.path(percentEncoded: false))
+        nonisolated(unsafe) let other = try Database(path: file.path(percentEncoded: false))
         try other.execute("BEGIN IMMEDIATE")
-        let opening = Task.detached { try Library(at: file) }
-        try await Task.sleep(for: .milliseconds(200))
-        try other.execute("COMMIT")
-        _ = try await opening.value
+        // 맥이 바빠도 제때 놓도록, 다른 시험과 나눠 쓰지 않는 스레드에서 한다.
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 0.2)
+            try? other.execute("COMMIT")
+        }
+        _ = try Library(at: file)
     }
 }
 

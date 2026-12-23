@@ -32,9 +32,10 @@ enum Hangul {
     private static let initialIndex = index(of: initials)
     private static let vowelIndex = index(of: vowels)
     private static let finalIndex = index(of: finals)
-    private static let initialKeys = initials.map { [$0] }
-    private static let vowelKeys = vowels.map { parts[$0] ?? [$0] }
-    private static let finalKeys = finals.map { parts[$0] ?? [$0] }
+    /// 글자를 누른 글쇠. 두 번 누르지 않는 것은 뒤가 nil이다.
+    private static let vowelKeys = vowels.map(keys(ofLetter:))
+    private static let finalKeys = finals.map(keys(ofLetter:))
+    private static func keys(ofLetter letter: Scalar) -> (Scalar, Scalar?) { parts[letter].map { ($0[0], $0[1]) } ?? (letter, nil) }
 
     private static func index(of letters: [Scalar]) -> [Scalar: Int] {
         var result: [Scalar: Int] = [:]
@@ -54,17 +55,18 @@ enum Hangul {
     // MARK: 풀기와 모으기
 
     /// 글자 하나를 누른 글쇠로 푼다. 확은 ㅎㅗㅏㄱ, 값은 ㄱㅏㅂㅅ. 한글이 아니면 그대로 둔다.
-    static func forEachKey(of scalar: Scalar, _ body: (Scalar) -> Void) {
+    @inline(__always) static func forEachKey(of scalar: Scalar, _ body: (Scalar) -> Void) {
+        func press(_ keys: (Scalar, Scalar?)) {
+            body(keys.0)
+            if let second = keys.1 { body(second) }
+        }
         if isSyllable(scalar) {
             let number = Int(scalar.value) - 0xAC00
-            initialKeys[number / 588].forEach(body)
-            vowelKeys[number % 588 / 28].forEach(body)
-            let final = number % 28
-            if final > 0 { finalKeys[final - 1].forEach(body) }
-        } else if isLetter(scalar), let pair = parts[scalar] {
-            pair.forEach(body)
+            body(initials[number / 588])
+            press(vowelKeys[number % 588 / 28])
+            if number % 28 > 0 { press(finalKeys[number % 28 - 1]) }
         } else {
-            body(scalar)
+            press(isLetter(scalar) ? keys(ofLetter: scalar) : (scalar, nil))
         }
     }
 

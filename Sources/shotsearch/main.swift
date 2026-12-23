@@ -13,7 +13,7 @@ let usage = """
     shotsearch eval [--images] [--misses]      평가 자료로 점수를 낸다. --images를 붙이면 이미지부터 다시 읽고,
                                               --misses를 붙이면 1위로 찾지 못한 검색어를 보여준다.
     shotsearch eval --orders <횟수>            찍은 순서를 섞어 가며 여러 번 재고 평균을 낸다.
-    shotsearch speed                          검색어마다 걸리는 시간을 잰다. 많은 이미지로 재려면 --text를 준다.
+    shotsearch speed                          검색어를 한 글쇠씩 치며 걸리는 시간을 잰다. 많은 이미지로 재려면 --text를 준다.
 
     --library <파일>  색인 파일의 위치. index, search, status, forget에 꼭 필요하다.
     --eval <폴더>     평가 자료의 위치. 없으면 eval.
@@ -156,7 +156,7 @@ func evaluateInManyOrders(_ evaluation: Evaluation, _ text: URL?, _ times: Int) 
         }
     }
     print("종류\t1위 평균\t5위 안 평균\t검색어\t(찍은 순서 \(times)가지)")
-    for type in questions.keys.sorted(by: { ordinal($0) < ordinal($1) }) {
+    for type in questions.keys.sorted(by: { (ordinal($0), $0) < (ordinal($1), $1) }) {
         func mean(_ sum: Int?) -> String { (Double(sum ?? 0) / Double(times)).formatted(.number.precision(.fractionLength(1))) }
         print("\(type)\t\(mean(first[type]))\t\(mean(topFive[type]))\t\(questions[type]!)")
     }
@@ -167,14 +167,13 @@ func measureSpeed(_ arguments: Arguments) async throws {
     let library = try await evaluation.libraryFromStoredText(arguments.values["--text"].map { URL(filePath: $0) }, shuffle: 1)
     let count = try await library.counts().read
     let clock = ContinuousClock()
-    for (name, correcting) in [("치는 중(오타를 고치지 않음)", false), ("멈췄을 때(오타까지)", true)] {
+    let texts = evaluation.questions.map(\.text)
+    for (name, typed, correcting) in [("치는 중, 글쇠를 누를 때마다", texts.flatMap(Evaluation.typing), false), ("다 치고 멈췄을 때, 오타까지", texts, true)] {
         var times: [Duration] = []
-        for question in evaluation.questions {
-            times.append(try await clock.measure { _ = try await library.search(question.text, correctingTypos: correcting) })
-        }
+        for text in typed { times.append(try await clock.measure { _ = try await library.search(text, correctingTypos: correcting) }) }
         times.sort()
         func at(_ share: Double) -> String { times[Int(Double(times.count - 1) * share)].formatted(.units(allowed: [.milliseconds], fractionalPart: .show(length: 1))) }
-        print("\(name)\t이미지 \(count.formatted())장\t중간 \(at(0.5))\t95% \(at(0.95))\t최대 \(at(1))")
+        print("\(name)\t이미지 \(count.formatted())장\t검색 \(times.count.formatted())번\t중간 \(at(0.5))\t95% \(at(0.95))\t최대 \(at(1))")
     }
 }
 

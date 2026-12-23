@@ -120,6 +120,12 @@ public struct Evaluation: Sendable {
         return outcomes
     }
 
+    /// 글쇠를 하나씩 누르는 동안 검색창에 차례로 보이는 글자. 앱처럼 글쇠 두 개부터 찾는다.
+    public static func typing(_ text: String) -> [String] {
+        let keys = Hangul.keys(of: Array(text.precomposedStringWithCanonicalMapping.unicodeScalars))
+        return keys.indices.map { String(scalars: Hangul.compose(Array(keys[...$0]))) }.filter { !Query($0).isTooShort }
+    }
+
     public static func scores(of outcomes: [Outcome]) -> [String: Score] {
         var scores: [String: Score] = [:]
         for outcome in outcomes {

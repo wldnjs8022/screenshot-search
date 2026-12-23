@@ -19,6 +19,11 @@ import Testing
         #expect(hopeless.reduce(0) { $0 + $1.onlyWrong - $1.onlyWrongBySomeWords } <= 3)
     }
 
+    @Test func typesOneKeyAtATime() {
+        #expect(Evaluation.typing("요금 a") == ["요", "욕", "요그", "요금", "요금 ", "요금 a"])
+        #expect(Evaluation.typing("GPT-4") == ["GP", "GPT", "GPT-", "GPT-4"])
+    }
+
     /// 화면에 적힌 단어는 그 화면을 찾아야 하고, 치는 도중에도 목록에서 사라지면 안 된다. 단어 4,588개 가운데 서른 개에 하나씩만 본다.
     @Test func everyWordFindsItsScreenWhileTyping() async throws {
         let library = try await Evaluation(folder: Self.folder).libraryFromStoredText()
@@ -27,8 +32,7 @@ import Testing
             for word in Set(shot.lines.flatMap { $0.text.split(separator: " ") }.map(String.init)).sorted() where !Query(word).isTooShort {
                 number += 1
                 guard number % 30 == 0 else { continue }
-                let keys = SearchText(word).keys().scalars
-                for typed in [word] + (2..<max(keys.count, 2)).map({ String(scalars: Hangul.compose(Array(keys[..<$0]))) }) {
+                for typed in Evaluation.typing(word) {
                     let found = try await library.search(typed, correctingTypos: false, limit: 100)
                     #expect(found.results.contains { $0.id == shot.id }, "\(shot.url.lastPathComponent)의 ‘\(word)’를 ‘\(typed)’까지 쳤을 때")
                 }
