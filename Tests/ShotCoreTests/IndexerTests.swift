@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import ShotCore
 
-/// 파일에 적힌 글자를 이미지에서 읽은 것처럼 돌려준다. "죽음"이라고 적힌 파일에서는 늘 죽는다.
+/// 파일에 적힌 글자를 이미지에서 읽은 것처럼 돌려준다. "죽음"이라고 적힌 파일에서는 늘 죽고, "나중에"로 시작하는 것은 마지막 기회에만 읽힌다.
 private actor FakeReader: ImageReader {
     private(set) var read: [String] = []
     private(set) var rests = 0
@@ -23,7 +23,8 @@ private actor FakeReader: ImageReader {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw Worker.Failure.unreadable(.notAnImage) }
         if text == "죽음" { throw Worker.Failure.crashed }
         if text == "깨짐" { throw Worker.Failure.unreadable(.notAnImage) }
-        if text == "못 읽음" { throw Worker.Failure.unreadable(.couldNotRecognize) }
+        let tries = read.count { $0 == url.lastPathComponent }
+        if text == "못 읽음" || text.hasPrefix("나중에") && tries < Library.maximumAttempts { throw Worker.Failure.unreadable(.couldNotRecognize) }
         if let trouble { throw trouble }
         return Reading(width: 1, height: 1, lines: [TextLine(text: text, box: Box(x: 0, y: 0, width: 1, height: 1))])
     }
@@ -118,6 +119,18 @@ private struct Setup {
         let read = await setup.reader.read
         #expect(read.filter { $0 == "b.png" }.count == Library.maximumAttempts)
         #expect(read.filter { $0 == "c.png" }.count == 1)
+    }
+
+    /// Vision이 잠깐 모델을 불러오지 못할 때가 있다. 한 번 못 읽었다고 포기하면 그 이미지는 다시는 찾을 수 없다.
+    @Test func triesAgainWhenReadingFailsForAMoment() async throws {
+        let setup = try await Setup()
+        try setup.write("a.png", "나중에 읽히는 글자")
+        try setup.write("b.png", "못 읽음")
+        await setup.index()
+        #expect(try await setup.names("나중에") == ["a.png"])
+        let counts = try await setup.library.counts()
+        #expect(counts.read == 1 && counts.failed == 1 && counts.waiting == 0)
+        #expect(await setup.reader.read.count == 2 * Library.maximumAttempts)
     }
 
     @Test func newestIsReadFirst() async throws {

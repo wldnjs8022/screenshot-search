@@ -16,7 +16,10 @@ import ShotCore
     /// 빨리 지나가는 줄의 그림은 읽지 않는다. 치는 동안 목록이 바뀔 때마다 열 장씩 읽게 되기 때문이다.
     func thumbnail(for shot: Shot) async {
         try? await Task.sleep(for: .milliseconds(30))
-        guard !Task.isCancelled, requested.insert(shot.id).inserted else { return }
+        guard !Task.isCancelled else { return }
+        // 다시 보이는 줄의 그림은 가장 늦게 버린다.
+        if let place = order.firstIndex(of: shot.id) { order.append(order.remove(at: place)) }
+        guard requested.insert(shot.id).inserted else { return }
         guard let image = await Self.load(shot.url, longestSide: 192) else { return }
         thumbnails[shot.id] = image
         order.append(shot.id)

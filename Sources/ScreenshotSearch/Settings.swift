@@ -109,11 +109,10 @@ import SwiftUI
     }
 
     func open(atLogin: Bool) {
-        do {
-            if atLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            problem = nil
-        } catch {
-            problem = "로그인 설정을 바꾸지 못했습니다. \(error.localizedDescription)"
+        problem = nil
+        do { if atLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } } catch {
+            // 시스템 설정에서 이미 바꾼 것이면 오류가 나도 뜻대로 된 것이다.
+            if (SMAppService.mainApp.status == .enabled) != atLogin { problem = "로그인 설정을 바꾸지 못했습니다. \(error.localizedDescription)" }
         }
         // 시스템 설정에서 꺼 둔 적이 있으면 거기서만 다시 켤 수 있다.
         if atLogin, SMAppService.mainApp.status == .requiresApproval {

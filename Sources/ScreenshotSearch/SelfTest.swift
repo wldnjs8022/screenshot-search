@@ -176,10 +176,14 @@ import SwiftUI
         let announce = model.announce
         model.announce = { heard.append($0) }
         defer { model.announce = announce }
+        model.query = "제주 튕김 "
+        model.submit()
+        check("일부 단어만 맞는 것도 소리로 알린다", wait { heard.count == 2 } && heard[0].contains("없습니다") && heard[1].hasPrefix("일부 단어만 맞는 것입니다. \(model.results.count)장. "), "\(heard)")
+        heard = []
         model.query = "예약"
         _ = wait { model.answered == "예약" }
         model.move(by: 1)
-        check("결과와 고른 것을 소리로 알린다", heard.count == 2 && heard[0] == "\(model.results.count)장" && heard[1].contains("예약"), "\(heard)")
+        check("결과와 고른 것을 소리로 알린다", heard.count == 2 && heard[0].hasPrefix("\(model.results.count)장. 예약") && heard[1].contains("예약"), "\(heard)")
         heard = []
         model.query = "공복 혈닥"
         _ = wait { model.answered == "공복 혈닥" }
@@ -232,7 +236,15 @@ import SwiftUI
         }
         check("창이 떠 있을 때 찍은 것이 목록에 들어온다", wait { model.results.count == 1 })
         check("다 읽으면 글자도 보인다", wait { model.results.first?.shot.lines.isEmpty == false })
+        model.openSelected()
+        let problem = model.problem
         check("파일 이름을 바꾸면 새 이름을 안다", wait { model.results.first?.shot.url.lastPathComponent == "새 이름.png" })
+        check("목록을 새로 고쳐도 띄운 말은 남는다", problem != nil && model.problem == problem, "\(problem ?? "") → \(model.problem ?? "")")
+
+        var status = Indexer.Status()
+        (status.counts.read, status.counts.waiting, status.counts.onlyInCloud) = (1, 3, 120)
+        model.update(status)
+        check("iCloud에만 있는 것은 읽을 장수에 넣지 않는다", model.statusLine.hasPrefix("4장 중 1장 읽음"), model.statusLine)
     }
 
     private static func takeScreenshot(_ library: Library, _ model: SearchModel) async throws {

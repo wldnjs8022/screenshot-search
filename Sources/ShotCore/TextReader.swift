@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import ImageIO
 import Vision
@@ -39,12 +40,22 @@ public enum TextReader {
         return Reading(width: image.width, height: image.height, lines: merge(pieces))
     }
 
-    /// 빈 그림을 읽어 본다. 이것도 안 되면 이미지 탓이 아니라 Vision이 일을 못 하는 것이다.
-    static func readBlank() throws -> Reading {
-        let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+    /// 글자가 적힌 그림을 읽어 본다. 이것도 안 되면 이미지 탓이 아니라 Vision이 일을 못 하는 것이다.
+    /// 빈 그림으로는 모른다. 글자를 찾은 뒤에야 불러오는 모델이 있어서, 그것을 못 불러와도 빈 그림은 잘 읽힌다.
+    static func readSample() throws -> Reading {
+        let context = CGContext(data: nil, width: 480, height: 80, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-        guard let blank = context?.makeImage() else { throw Failure.outOfMemory }
-        return Reading(width: 64, height: 64, lines: try recognize(blank))
+        guard let context, let font = CTFontCreateUIFontForLanguage(.system, 40, nil),
+              let words = CFAttributedStringCreate(nil, "가나다 ABC 123" as CFString, [kCTFontAttributeName: font] as CFDictionary)
+        else { throw Failure.outOfMemory }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 480, height: 80))
+        context.textPosition = CGPoint(x: 20, y: 25)
+        CTLineDraw(CTLineCreateWithAttributedString(words), context)
+        guard let sample = context.makeImage() else { throw Failure.outOfMemory }
+        let lines = try recognize(sample)
+        guard !lines.isEmpty else { throw Failure.couldNotRecognize }
+        return Reading(width: 480, height: 80, lines: lines)
     }
 
     /// 이미지와, 화면 1포인트가 몇 픽셀인지.

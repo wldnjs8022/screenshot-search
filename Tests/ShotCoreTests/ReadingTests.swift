@@ -158,7 +158,7 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
 
     /// 큰 이미지는 오래 걸려도, 조각을 읽을 때마다 소식이 오면 기다린다.
     @Test func waitsAsLongAsThereIsNews() async throws {
-        let worker = shell("read line; for i in 1 2 3 4 5 6 7 8; do sleep 0.1; echo; done; echo '\(answer)'", timeout: 0.5)
+        let worker = shell("read line; for i in 1 2 3 4 5 6 7 8; do sleep 0.4; echo; done; echo '\(answer)'", timeout: 2.5)
         #expect(try await worker.read(URL(filePath: "/a.png")).height == 2)
     }
 

@@ -52,7 +52,7 @@ public enum WorkerProcess {
                             alarm(longest)
                             try? output.write(contentsOf: Data("\n".utf8))
                         }
-                    } ?? TextReader.readBlank()
+                    } ?? TextReader.readSample()
                 } catch {
                     answer.problem = error as? TextReader.Failure ?? .couldNotRecognize
                 }

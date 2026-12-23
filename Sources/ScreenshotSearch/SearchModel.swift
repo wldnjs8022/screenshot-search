@@ -93,14 +93,15 @@ import ShotCore
         let isSame = answered == query
         answer = found
         answered = query
-        problem = nil
+        // 이미지를 읽는 동안에는 1초마다 여기로 온다. 그때마다 지우면 방금 띄운 말을 읽을 틈이 없다.
+        if isFresh || !isSame { problem = nil }
         // 같은 검색을 새로 고친 것이면 고른 것을 그대로 둔다. 다만 최근 목록에서 아직 고르지 않았으면, 방금 찍은 것을 고른다.
         let keeps = isSame && (choseByHand || !showsRecent) && results.contains { $0.id == selection }
         select(keeps ? selection : results.first?.id)
         if isFresh {
             isFresh = false
             round += 1
-            announce(results.isEmpty ? reasons.joined(separator: ". ") : [notice, "\(results.count.formatted())장"].compactMap(\.self).joined(separator: ". "))
+            announceResults()
         }
         if let action = afterAnswer { afterAnswer = nil; action() }
     }
@@ -115,6 +116,7 @@ import ShotCore
     func showSomeWords() {
         showsSomeWords = true
         select(results.first?.id)
+        announceResults()
     }
 
     /// 새 이미지를 읽었을 때 부른다. 창이 떠 있으면 결과도 새로 고친다. 자주 불려도 1초에 한 번만 하되, 마지막 소식은 놓치지 않는다.
@@ -134,16 +136,25 @@ import ShotCore
     // MARK: 고르기
 
     private func select(_ id: SearchResult.ID?) {
+        if id != selection { problem = nil }
         selection = id
         pointedLine = nil
-        problem = nil
         if let shot = selected?.shot { images.showPreview(of: shot) } else { images.clearPreview() }
     }
 
     func choose(_ id: SearchResult.ID) {
         choseByHand = true
         select(id)
-        if let selected { announce("\(String(Excerpt.text(of: selected).characters)), \(TakenDate.text(selected.shot.taken))") }
+        if let spoken { announce(spoken) }
+    }
+
+    /// 고른 것을 말로 옮긴 것.
+    private var spoken: String? { selected.map { "\(String(Excerpt.text(of: $0).characters)), \(TakenDate.text($0.shot.taken))" } }
+
+    /// Return을 누르면 무엇이 열리는지 알 수 있게, 몇 장인지와 함께 고른 것까지 읽어 준다.
+    private func announceResults() {
+        let count = results.count.formatted() + (results.count < limit ? "장" : "장 이상")
+        announce((results.isEmpty ? reasons : [notice, count, spoken].compactMap(\.self)).joined(separator: ". "))
     }
 
     func move(by step: Int) {
@@ -263,7 +274,8 @@ import ShotCore
         }
         if !status.unreachable.isEmpty { return "스크린샷 폴더를 열 수 없습니다" }
         if counts.waiting == 0 { return counts.total == 0 ? "아직 읽은 스크린샷이 없습니다" : "스크린샷 \(counts.read.formatted())장" }
-        let progress = "\(counts.total.formatted())장 중 \(counts.read.formatted())장 읽음"
+        // iCloud에만 있는 것은 끝까지 읽지 않는다.
+        let progress = "\((counts.total - counts.onlyInCloud).formatted())장 중 \(counts.read.formatted())장 읽음"
         guard let seconds = status.secondsPerImage else { return progress }
         let minutes = Int((seconds * Double(counts.waiting) / 60).rounded(.up))
         return progress + (minutes > 1 ? ", 약 \(minutes.formatted())분 남음" : ", 1분 안에 끝남")

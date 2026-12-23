@@ -135,8 +135,8 @@ public actor Indexer {
             guard Self.isThere(job.url) else { needsScan = true; return }
             // 이미지는 열었는데 글자를 못 읽었으면, 다른 이미지도 모두 못 읽는 상태인지 본다.
             if problem == .notAnImage || problem == .tooLarge { try? await library.giveUp(on: job) }
-            else if await reader.isWorking() { try? await library.giveUp(on: job) }
-            else { await stop(at: job) }
+            // 다른 것은 읽을 수 있으면 횟수를 센 채로 두고 다시 해 본다. 잠깐 안 된 것일 수 있다.
+            else if await !reader.isWorking() { await stop(at: job) }
         } catch Worker.Failure.notPermitted {
             // 이미지마다 포기로 적으면 권한을 다시 줘도 읽지 않게 된다. 이 폴더만 건너뛴다.
             status.unreachable.insert(job.folder)
