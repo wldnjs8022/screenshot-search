@@ -318,6 +318,8 @@ import SwiftUI
             return folder
         }
         let old = settings.folders[0], new = try make("옮긴 곳"), locked = try make("잠긴 곳", permissions: 0)
+        // 잠긴 채로는 지워지지 않는다.
+        defer { chmod(locked.path(percentEncoded: false), 0o755) }
         try await library.addFolder(old.url, includingEveryImage: true)
         await settings.use(old.url)
         check("같은 폴더를 다시 골라도 ‘모든 이미지’가 남는다", settings.folders.map(\.includesEveryImage) == [true])

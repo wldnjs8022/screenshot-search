@@ -169,7 +169,7 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
 
     @Test func startsAgainAfterACrash() async throws {
         let folder = try TemporaryFolder(), mark = folder.file("crashed").path
-        let worker = shell("read line; if [ -e '\(mark)' ]; then echo '\(answer)'; else touch '\(mark)'; kill -SEGV $$; fi")
+        let worker = shell("read line; if [ -e '\(mark)' ]; then echo '\(answer)'; else touch '\(mark)'; kill -KILL $$; fi")
         await #expect(throws: Worker.Failure.crashed) { try await worker.read(URL(filePath: "/a.png")) }
         #expect(try await worker.read(URL(filePath: "/a.png")).width == 1)
     }
