@@ -157,20 +157,16 @@ public actor Library {
             INSERT INTO folder(path, every_image) VALUES(?1, ?2)
             ON CONFLICT(path) DO UPDATE SET every_image = excluded.every_image
             """, .text(path), .integer(includingEveryImage ? 1 : 0))
-        // 이미 있던 폴더면 처음 고를 때의 것을 둔다. 지금은 디스크가 빠져 있을 수 있다.
-        if let disk = FolderScanner.disk(of: path) {
-            try database.run("INSERT OR IGNORE INTO disk(folder, path) SELECT id, ?2 FROM folder WHERE path = ?1", .text(path), .text(disk))
-        }
         return try folders().first { $0.path == path }!
     }
 
     /// 옮기거나 이름을 바꾼 폴더를 다시 골랐다. 자리만 바꾸고 읽어 둔 글자는 그대로 둔다. 파일이 같으면 다시 읽지 않는다.
     public func moveFolder(_ id: Int64, to url: URL) throws {
         if let same = try folder(at: url), same.id != id { return try removeFolder(id) }
-        let path = url.standardizedFileURL.path(percentEncoded: false)
-        try database.run("UPDATE folder SET path = ?2 WHERE id = ?1", .integer(id), .text(path))
-        try database.run("DELETE FROM disk WHERE folder = ?1", .integer(id))
-        if let disk = FolderScanner.disk(of: path) { try database.run("INSERT INTO disk(folder, path) VALUES(?1, ?2)", .integer(id), .text(disk)) }
+        try database.transaction {
+            try database.run("UPDATE folder SET path = ?2 WHERE id = ?1", .integer(id), .text(url.standardizedFileURL.path(percentEncoded: false)))
+            try database.run("DELETE FROM disk WHERE folder = ?1", .integer(id))
+        }
     }
 
     public func removeFolder(_ id: Int64) throws {
@@ -196,12 +192,21 @@ public actor Library {
     public func files(in folder: Int64) throws -> [FileStamp] { try known(in: folder).map(\.stamp) }
 
     /// 폴더의 지금 모습과 비교해, 새 파일은 넣고 없어진 파일은 지운다. 이름만 바뀐 파일은 다시 읽지 않는다.
-    /// 바뀐 것이 있으면 true.
+    /// 바뀐 것이 있으면 true. `disk`는 이 파일들을 본 디스크다. 나중에 폴더가 비어 보이면, 지운 것인지 디스크가 빠진 것인지 이것으로 가린다.
     @discardableResult
-    public func reconcile(folder: Int64, with files: [FileStamp]) throws -> Bool {
+    public func reconcile(folder: Int64, with files: [FileStamp], on disk: String? = nil) throws -> Bool {
         if needsCleaning { try clean() }
         // 견주는 것부터 트랜잭션 안에서 한다. 앱이 두 개 켜져 있으면 그 사이에 다른 쪽이 같은 파일을 넣을 수 있다.
-        let (hasChanged, hasErased) = try database.transaction { try update(folder, to: files) }
+        let (hasChanged, hasErased) = try database.transaction {
+            // 훑는 사이에 폴더를 뺐으면 할 일이 없다.
+            guard try folders().contains(where: { $0.id == folder }) else { return (false, false) }
+            if let disk, !files.isEmpty {
+                try database.run("""
+                    INSERT INTO disk(folder, path) VALUES(?1, ?2) ON CONFLICT(folder) DO UPDATE SET path = excluded.path WHERE disk.path != excluded.path
+                    """, .integer(folder), .text(disk))
+            }
+            return try update(folder, to: files)
+        }
         if hasErased { try clean() }
         return hasChanged
     }

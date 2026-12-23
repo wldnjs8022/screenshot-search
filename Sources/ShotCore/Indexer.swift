@@ -109,12 +109,12 @@ public actor Indexer {
                 // 다시 나타난 폴더에는 감시도 다시 건다.
                 let needsWatcher = isWatching && (watchers[folder.id] == nil || missing.contains(folder.id))
                 let suspect = suspects.removeValue(forKey: folder.id)
-                guard let files = await files(in: folder, known: try await library.files(in: folder.id), suspect: suspect?.url, needsWatcher) else {
+                guard let (files, disk) = await files(in: folder, known: try await library.files(in: folder.id), suspect: suspect?.url, needsWatcher) else {
                     status.unreachable.insert(folder.id)
                     if let suspect { try await library.putBack(suspect) }
                     continue
                 }
-                if try await library.reconcile(folder: folder.id, with: files) { status.changes += 1 }
+                if try await library.reconcile(folder: folder.id, with: files, on: disk) { status.changes += 1 }
             }
         } catch {
             status.trouble = .library(error.localizedDescription)
@@ -124,14 +124,15 @@ public actor Indexer {
 
     /// 폴더 하나를 훑는 일. 외장 디스크나 네트워크 폴더가 대답하지 않으면 언제 끝날지 모르므로, 이 액터가 아닌 스레드에서 한다.
     private struct Look {
+        typealias Files = (list: [FileStamp], disk: String?)
         let folder: Folder
-        var files: Result<[FileStamp], any Error>?
+        var files: Result<Files, any Error>?
         var waiting: CheckedContinuation<Void, Never>?
     }
     private static let queue = DispatchQueue(label: "screenshot-search.scan", qos: .userInitiated, attributes: .concurrent)
 
     /// 폴더를 열 수 없거나 너무 오래 걸리면 nil. 오래 걸린 것은 끝나는 대로 다시 불러서 그때 받은 것을 준다.
-    private func files(in folder: Folder, known: [FileStamp], suspect: URL?, _ needsWatcher: Bool) async -> [FileStamp]? {
+    private func files(in folder: Folder, known: [FileStamp], suspect: URL?, _ needsWatcher: Bool) async -> Look.Files? {
         if looks[folder.id]?.folder != folder {
             looks[folder.id] = Look(folder: folder)
             let scanner = scanner, changed: @Sendable () -> Void = { [weak self] in Task { await self?.scan() } }
@@ -140,7 +141,7 @@ public actor Indexer {
                 let watcher = needsWatcher ? FolderWatcher(path: folder.path, changed: changed) : nil
                 // 파일 목록은 외워 둔 것으로 나올 수 있다. 디스크가 멈췄는지는 내용을 읽어 봐야 안다.
                 if let suspect { FolderScanner.readThrough(suspect) }
-                let files = Result { try scanner.scan(folder, known: known) }
+                let disk = FolderScanner.disk(of: folder.path), files = Result { (list: try scanner.scan(folder, known: known), disk: disk) }
                 Task { await self.took(files, watcher, from: folder) }
             }
             let limit = Task { try await Task.sleep(for: patience); stopWaiting(for: folder) }
@@ -152,7 +153,7 @@ public actor Indexer {
         return try? files.get()
     }
 
-    private func took(_ files: Result<[FileStamp], any Error>, _ watcher: FolderWatcher?, from folder: Folder) {
+    private func took(_ files: Result<Look.Files, any Error>, _ watcher: FolderWatcher?, from folder: Folder) {
         // 기다리는 동안 폴더를 옮겼거나 설정을 바꿨으면 버린다.
         guard looks[folder.id]?.folder == folder else { return }
         if let watcher { watchers[folder.id] = (folder.path, watcher) }

@@ -444,6 +444,9 @@ private func marks(_ results: SearchResults) -> [String] { results.results.flatM
         try await library.removeFolder(folder)
         #expect(try await library.search("요금").results.isEmpty)
         #expect(try await library.counts().total == 0)
+        // 훑는 사이에 뺀 폴더의 목록이 뒤늦게 온다.
+        #expect(try await !library.reconcile(folder: folder, with: [stamp("a.png", file: 1)], on: "/"))
+        #expect(try await library.counts().total == 0)
     }
 }
 

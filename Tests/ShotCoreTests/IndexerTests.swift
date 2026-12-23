@@ -250,6 +250,10 @@ private struct Setup {
         let setup = try await Setup(library: try Library(at: file)), id = try await setup.library.folders()[0].id
         try setup.write("a.png", "요금 안내")
         await setup.index()
+        // 전에 만든 색인에는 어느 디스크였는지가 없다. 이미지를 한 번 보면 적는다.
+        try Database(path: file.path).execute("DELETE FROM disk")
+        await setup.index()
+        #expect(try await setup.library.folders()[0].disk == FolderScanner.disk(of: setup.folder.url.path))
         try Database(path: file.path).execute("UPDATE disk SET path = '/Volumes/빠진 디스크'")
         try FileManager.default.removeItem(at: setup.folder.file("a.png"))
         try setup.write("디스크가 없을 때 저장한 것.png", "배송 조회")

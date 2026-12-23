@@ -9,7 +9,9 @@ import Vision
 /// Vision은 드물게 프로세스째 죽는다. 그래서 앱은 이것을 직접 부르지 않고, 따로 띄운 프로세스(`Worker`)에서 돌린다.
 public enum TextReader {
     public enum Failure: String, Error, Codable {
-        case notAnImage, tooLarge, outOfMemory, couldNotRecognize
+        /// 이미지가 아니거나, 이 파일만 열 권한이 없거나, 너무 크다. 다시 해 봐도 같다.
+        case notAnImage, tooLarge
+        case outOfMemory, couldNotRecognize
         /// 파일을 열거나 끝까지 읽지 못했다. 이름이 바뀌었거나, 디스크가 빠졌거나, 네트워크가 끊겼을 수 있다.
         case couldNotOpen
         /// macOS가 이 폴더를 읽게 해 주지 않았다. 파일 탓이 아니다.
@@ -18,20 +20,9 @@ public enum TextReader {
 
     private static let maximumPixels = 200_000_000, maximumBytes = 1_000_000_000
 
-    /// 큰 이미지는 여러 조각으로 읽는다. `progress`는 한 조각을 마칠 때마다 부른다.
+    /// 큰 이미지는 여러 조각으로 읽는다. `progress`는 파일이나 이미지를 한 조각 읽을 때마다 부른다.
     public static func read(_ url: URL, progress: () -> Void = {}) throws -> Reading {
-        let file = open(url.path(percentEncoded: false), O_RDONLY)
-        guard file >= 0 else { throw errno == EPERM ? Failure.notPermitted : .couldNotOpen }
-        // 연 파일에서 끝까지 읽어 둔다. 주소를 넘기면 ImageIO가 그림을 풀 때 다시 여는데, 그 사이에 이름이 바뀌었으면 오류 없이 빈 그림을 준다.
-        // 그러면 글자가 없는 이미지로 적히고 다시는 읽지 않는다. 스크린샷이 생기자마자 이름을 바꾸는 프로그램이 있다.
-        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
-        var info = stat()
-        guard fstat(file, &info) == 0, info.st_size <= maximumBytes else { throw Failure.tooLarge }
-        guard let data = try? handle.readToEnd() else { throw Failure.couldNotOpen }
-        // 글자를 찾는 동안 열어 두면 외장 디스크를 꺼낼 수 없다.
-        try? handle.close()
-
-        let (image, scale) = try load(data)
+        let (image, scale) = try load(contents(of: url.path(percentEncoded: false), progress))
         let side = Int(1280 * scale), overlap = Int(80 * scale)
         var pieces: [[TextLine]] = []
         for rows in cuts(image.height, side: side, overlap: overlap) {
@@ -47,6 +38,31 @@ public enum TextReader {
             }
         }
         return Reading(width: image.width, height: image.height, lines: merge(pieces))
+    }
+
+    /// 한 번 연 파일에서 끝까지 읽는다. 주소를 넘기면 ImageIO가 그림을 풀 때 다시 여는데, 그 사이에 이름이 바뀌었으면 오류 없이 빈 그림을 준다.
+    /// 그러면 글자가 없는 이미지로 적히고 다시는 읽지 않는다. 스크린샷이 생기자마자 이름을 바꾸는 프로그램이 있다.
+    /// 다 읽으면 닫는다. 글자를 찾는 동안 열어 두면 외장 디스크를 꺼낼 수 없다.
+    private static func contents(of path: String, _ progress: () -> Void) throws -> Data {
+        let file = open(path, O_RDONLY)
+        var info = stat()
+        guard file >= 0 else {
+            let reason = errno
+            if reason == EPERM { throw Failure.notPermitted }
+            throw reason == EACCES && lstat(path, &info) == 0 ? Failure.notAnImage : .couldNotOpen
+        }
+        defer { close(file) }
+        guard fstat(file, &info) == 0, info.st_size <= maximumBytes else { throw Failure.tooLarge }
+        var data = Data(capacity: Int(info.st_size)), part = [UInt8](repeating: 0, count: 1 << 18)
+        while true {
+            let count = Darwin.read(file, &part, part.count)
+            if count < 0, errno == EINTR { continue }
+            guard count >= 0 else { throw Failure.couldNotOpen }
+            if count == 0 { return data }
+            data.append(contentsOf: part[..<count])
+            // 느린 네트워크 폴더에서는 한 장을 가져오는 데 몇 분이 걸릴 수 있다. 조금씩이라도 오면 멈춘 것이 아니다.
+            progress()
+        }
     }
 
     /// 글자가 적힌 그림을 읽어 본다. 이것도 안 되면 이미지 탓이 아니라 Vision이 일을 못 하는 것이다.

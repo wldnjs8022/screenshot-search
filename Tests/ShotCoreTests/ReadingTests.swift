@@ -115,7 +115,7 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
         #expect(turned.width == 300 && turned.height == 900)
     }
 
-    /// 읽는 사이에 이름이 바뀌어도 그대로 읽는다. 파이프는 연 사람만 읽을 수 있으므로, 주소로 다시 열면 아무것도 읽지 못한다.
+    /// 읽는 사이에 이름이 바뀌거나 파일이 천천히 와도 그대로 읽는다. 파이프는 연 사람만 읽을 수 있으므로, 주소로 다시 열면 아무것도 읽지 못한다.
     @Test func renamingWhileReadingLosesNothing() throws {
         let folder = try TemporaryFolder(), pipe = folder.file("a.png").path, later = folder.file("새 이름.png").path
         try draw([("이름이 바뀐 화면", x: 60, y: 60)], width: 900, height: 300, size: 40, to: folder.file("원본.png"))
@@ -126,22 +126,27 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
             let file = open(pipe, O_WRONLY)
             _ = fcntl(file, F_SETNOSIGPIPE, 1)
             rename(pipe, later)
-            try? FileHandle(fileDescriptor: file, closeOnDealloc: true).write(contentsOf: data)
+            let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+            for start in stride(from: 0, to: data.count, by: data.count / 4 + 1) {
+                try? handle.write(contentsOf: data[start..<min(start + data.count / 4 + 1, data.count)])
+                usleep(50_000)
+            }
         }
-        #expect(try TextReader.read(URL(filePath: pipe)).lines.map(\.text) == ["이름이 바뀐 화면"])
+        var news = 0
+        #expect(try TextReader.read(URL(filePath: pipe)) { news += 1 }.lines.map(\.text) == ["이름이 바뀐 화면"])
+        #expect(news >= 5, "조금씩이라도 오면 멈춘 것이 아니라고 알린다")
     }
 
     /// 글자를 찾는 동안 파일을 열어 두면, 읽는 내내 외장 디스크를 꺼낼 수 없다.
     @Test func closesTheFileBeforeLookingForText() throws {
         let folder = try TemporaryFolder(), name = "\(UUID().uuidString).png"
         try draw([("열린 파일", x: 60, y: 60)], width: 900, height: 300, size: 40, to: folder.file(name))
-        var pieces = 0
+        var isOpen: [Bool] = []
         _ = try TextReader.read(folder.file(name)) {
-            pieces += 1
             var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-            #expect(!(0..<256).contains { fcntl($0, F_GETPATH, &path) == 0 && String(cString: path).hasSuffix(name) })
+            isOpen.append((0..<256).contains { fcntl($0, F_GETPATH, &path) == 0 && String(cString: path).hasSuffix(name) })
         }
-        #expect(pieces == 1)
+        #expect(isOpen == [true, false], "파일을 읽을 때 한 번, 글자를 찾은 뒤에 한 번")
     }
 
     @Test func brokenFilesAreErrors() throws {
@@ -149,6 +154,12 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
         try Data("그림이 아님".utf8).write(to: folder.file("a.png"))
         #expect(throws: TextReader.Failure.notAnImage) { try TextReader.read(folder.file("a.png")) }
         #expect(throws: TextReader.Failure.couldNotOpen) { try TextReader.read(folder.file("없음.png")) }
+        // 그 파일만 열 권한이 없으면 다시 해 봐도 같다. 폴더를 열 수 없으면 파일 탓이 아니다.
+        chmod(folder.file("a.png").path, 0)
+        #expect(throws: TextReader.Failure.notAnImage) { try TextReader.read(folder.file("a.png")) }
+        chmod(folder.url.path, 0)
+        #expect(throws: TextReader.Failure.couldNotOpen) { try TextReader.read(folder.file("a.png")) }
+        chmod(folder.url.path, 0o700)
     }
 }
 
