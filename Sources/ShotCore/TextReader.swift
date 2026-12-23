@@ -52,7 +52,8 @@ public enum TextReader {
             throw reason == EACCES && lstat(path, &info) == 0 ? Failure.notAnImage : .couldNotOpen
         }
         defer { close(file) }
-        guard fstat(file, &info) == 0, info.st_size <= maximumBytes else { throw Failure.tooLarge }
+        guard fstat(file, &info) == 0 else { throw Failure.couldNotOpen }
+        guard info.st_size <= maximumBytes else { throw Failure.tooLarge }
         var data = Data(capacity: Int(info.st_size)), part = [UInt8](repeating: 0, count: 1 << 18)
         while true {
             let count = Darwin.read(file, &part, part.count)

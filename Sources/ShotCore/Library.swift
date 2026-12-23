@@ -182,9 +182,9 @@ public actor Library {
 
     private func known(in folder: Int64) throws -> [Known] {
         try database.rows("SELECT id, path, file, size, modified, taken, state FROM shot WHERE folder = ?1", [.integer(folder)]) {
-            Known(id: $0.integer(0),
-                  stamp: FileStamp(path: $0.text(1) ?? "", file: $0.integer(2), size: $0.integer(3), modified: $0.real(4), taken: $0.real(5)),
-                  state: State(rawValue: $0.integer(6)) ?? .waiting)
+            let state = State(rawValue: $0.integer(6)) ?? .waiting
+            return Known(id: $0.integer(0), stamp: FileStamp(path: $0.text(1) ?? "", file: $0.integer(2), size: $0.integer(3), modified: $0.real(4),
+                                                             taken: $0.real(5), isOnlyInCloud: state == .onlyInCloud), state: state)
         }
     }
 
@@ -268,6 +268,8 @@ public actor Library {
     public struct Job: Sendable, Equatable {
         public let id: Int64
         public let folder: Int64
+        /// 폴더의 자리.
+        public let place: String
         public let url: URL
         public let modified: Double
     }
@@ -279,7 +281,7 @@ public actor Library {
                 SELECT shot.id, folder.path, shot.path, shot.modified, folder.id FROM shot JOIN folder ON folder.id = shot.folder
                 WHERE shot.state = 0 AND folder.id NOT IN (\(folders.map(String.init).sorted().joined(separator: ","))) ORDER BY shot.taken DESC LIMIT 1
                 """) { row in
-                Job(id: row.integer(0), folder: row.integer(4),
+                Job(id: row.integer(0), folder: row.integer(4), place: row.text(1) ?? "",
                     url: URL(filePath: row.text(1) ?? "", directoryHint: .isDirectory).appending(path: row.text(2) ?? ""), modified: row.real(3))
             }.first
             if let job { try database.run("UPDATE shot SET attempts = attempts + 1, state = CASE WHEN attempts + 1 >= ?2 THEN 2 ELSE 0 END WHERE id = ?1", .integer(job.id), .integer(Int64(Self.maximumAttempts))) }

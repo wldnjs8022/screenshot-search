@@ -15,23 +15,25 @@ public final class FolderScanner: Sendable {
     private let opened = Mutex<[Int64: (modified: Double, isScreenshot: Bool)]>([:])
     /// 모든 이미지를 넣던 폴더. '스크린샷만'으로 바꾼 직후에는, 목록에 있다고 해서 스크린샷인 것은 아니다.
     private let tookEveryImage = Mutex<Set<Int64>>([])
-    private let before: @Sendable (Folder) -> Void
+    private let before: @Sendable (String) -> Void
 
-    /// `before`는 폴더를 훑기 전에 부른다. 시험에서 대답하지 않는 디스크를 흉내 낼 때 쓴다.
-    public init(before: @escaping @Sendable (Folder) -> Void = { _ in }) { self.before = before }
+    /// `before`는 디스크를 만지기 전에 폴더나 파일의 자리를 주고 부른다. 시험에서 대답하지 않는 디스크를 흉내 낼 때 쓴다.
+    public init(before: @escaping @Sendable (String) -> Void = { _ in }) { self.before = before }
+
+    /// 폴더의 파일과, 그것을 본 디스크.
+    public typealias Files = (list: [FileStamp], disk: String?)
 
     /// 폴더를 열 수 없으면 오류를 낸다. 빈 폴더로 착각하면 색인이 모두 지워진다.
     /// `known`은 이미 목록에 있는 파일이다.
-    public func scan(_ folder: Folder, known: [FileStamp] = []) throws -> [FileStamp] {
-        before(folder)
-        let images = try Self.images(in: folder.path)
+    public func scan(_ folder: Folder, known: [FileStamp] = []) throws -> Files {
+        before(folder.path)
+        let disk = Self.disk(of: folder.path), images = try Self.images(in: folder.path, known: known)
         // 디스크를 이 폴더 자리에 바로 붙여 쓰다가 떼면 빈 폴더가 남는다. 이미지를 모두 지운 것이 아니라 디스크가 없는 것이다.
-        if let disk = folder.disk, disk != Self.disk(of: folder.path), !known.isEmpty, Set(images.map(\.path)).isDisjoint(with: known.map(\.path)) {
-            throw CocoaError(.fileReadUnknown)
-        }
-        if folder.includesEveryImage { _ = tookEveryImage.withLock { $0.insert(folder.id) }; return images }
+        let isElsewhere = folder.disk != nil && folder.disk != disk && !known.isEmpty && Set(images.map(\.path)).isDisjoint(with: known.map(\.path))
+        guard !isElsewhere, disk == Self.disk(of: folder.path) else { throw CocoaError(.fileReadUnknown) }
+        if folder.includesEveryImage { _ = tookEveryImage.withLock { $0.insert(folder.id) }; return (images, disk) }
         let isSwitched = tookEveryImage.withLock { $0.remove(folder.id) } != nil
-        return screenshots(among: images, in: folder.path, known: isSwitched ? [] : known)
+        return (screenshots(among: images, in: folder.path, known: isSwitched ? [] : known), disk)
     }
 
     func screenshots(among images: [FileStamp], in folder: String, known: [FileStamp]) -> [FileStamp] {
@@ -56,23 +58,31 @@ public final class FolderScanner: Sendable {
     }
 
     /// 파일을 끝까지 읽어 본다. 디스크가 대답하지 않으면 돌아오지 않는다.
-    static func readThrough(_ url: URL) {
-        guard let file = try? FileHandle(forReadingFrom: url) else { return }
-        while let part = try? file.read(upToCount: 1 << 20), !part.isEmpty {}
+    func readThrough(_ url: URL) {
+        let path = url.path(percentEncoded: false)
+        before(path)
+        let file = open(path, O_RDONLY)
+        guard file >= 0 else { return }
+        defer { close(file) }
+        var part = [UInt8](repeating: 0, count: 1 << 18)
+        while read(file, &part, part.count) > 0 {}
     }
 
-    private static func images(in folder: String) throws -> [FileStamp] {
+    private static func images(in folder: String, known: [FileStamp] = []) throws -> [FileStamp] {
+        lazy var stamps = Dictionary(known.map { ($0.path, $0) }) { $1 }
         let images: [FileStamp] = try FileManager.default.contentsOfDirectory(atPath: folder).compactMap { name in
             guard !name.hasPrefix("."), extensions.contains((name as NSString).pathExtension.lowercased()) else { return nil }
             var info = stat()
-            guard lstat((folder as NSString).appendingPathComponent(name), &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else { return nil }
+            // 디스크가 빠지거나 네트워크가 끊기면 목록에 있는 파일도 볼 수 없다. 없어진 것이 아니므로 알던 대로 둔다.
+            // 정말 그 사이에 지운 파일이면 다음에 훑을 때는 목록에 없다.
+            guard lstat((folder as NSString).appendingPathComponent(name), &info) == 0 else { return stamps[name] }
+            guard info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else { return nil }
             let modified = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
             let created = Double(info.st_birthtimespec.tv_sec) + Double(info.st_birthtimespec.tv_nsec) / 1e9
             return FileStamp(path: name, file: Int64(bitPattern: UInt64(info.st_ino)), size: Int64(info.st_size), modified: modified,
                              taken: created > 0 ? min(created, modified) : modified,
                              isOnlyInCloud: info.st_flags & UInt32(SF_DATALESS) != 0)
         }
-        // 훑는 도중에 디스크를 빼면 남은 파일이 모두 없어진 것처럼 보인다.
         guard access(folder, X_OK) == 0 else { throw CocoaError(.fileReadUnknown) }
         return images
     }

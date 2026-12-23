@@ -26,7 +26,7 @@ final class SettingsWindow: NSWindow {
         let settings = SettingsModel(library: library, indexer: indexer) { [weak self] in self?.togglePanel() }
         let panel = SearchPanel(model: model)
         // 폴더가 바뀌면 신호가 오지만, 디스크를 뺐다 꽂은 것처럼 놓치는 것도 있다. 창을 열 때와 디스크를 꽂을 때 한 번 더 본다.
-        let look: @Sendable () -> Void = { Task { try? await indexer.watch() } }
+        let look: @Sendable () -> Void = { Task { await indexer.watch() } }
         model.opened = look
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: nil) { _ in look() }
         model.close = { [weak panel] in panel?.close() }

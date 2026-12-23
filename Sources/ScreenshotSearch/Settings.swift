@@ -79,7 +79,7 @@ import SwiftUI
         // 중간에 실패했어도 이미 바뀐 것은 화면에 맞춘다.
         do {
             folders = try await library.folders()
-            try await indexer.watch()
+            await indexer.watch()
         } catch {
             problem = "폴더 목록을 읽지 못했습니다. \(error.localizedDescription)"
         }

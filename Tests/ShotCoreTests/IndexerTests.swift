@@ -4,6 +4,7 @@ import Testing
 @testable import ShotCore
 
 /// 파일에 적힌 글자를 이미지에서 읽은 것처럼 돌려준다. "죽음"이라고 적힌 파일에서는 늘 죽고, "나중에"로 시작하는 것은 마지막 기회에만 읽힌다.
+/// "멈춤"은 늘, "처음에 멈춤"으로 시작하는 것은 처음에만 너무 오래 걸린다.
 private actor FakeReader: ImageReader {
     private(set) var read: [String] = []
     private(set) var rests = 0
@@ -23,9 +24,9 @@ private actor FakeReader: ImageReader {
         if let accident, accident.number == read.count { accident.happen() }
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw Worker.Failure.unreadable(.couldNotOpen) }
         if text == "죽음" { throw Worker.Failure.crashed }
-        if text == "멈춤" { throw Worker.Failure.tookTooLong }
-        if text == "깨짐" { throw Worker.Failure.unreadable(.notAnImage) }
         let tries = read.count { $0 == url.lastPathComponent }
+        if text == "멈춤" || text.hasPrefix("처음에 멈춤") && tries == 1 { throw Worker.Failure.tookTooLong }
+        if text == "깨짐" { throw Worker.Failure.unreadable(.notAnImage) }
         if text == "못 읽음" || text.hasPrefix("나중에") && tries < Library.maximumAttempts { throw Worker.Failure.unreadable(.couldNotRecognize) }
         if let trouble { throw trouble }
         return Reading(width: 1, height: 1, lines: [TextLine(text: text, box: Box(x: 0, y: 0, width: 1, height: 1))])
@@ -148,7 +149,7 @@ private struct Setup {
     @Test func noticesNewFilesWhileReading() async throws {
         let setup = try await Setup(delay: .milliseconds(100))
         for number in 0..<40 { try setup.write("\(number).png", "처음 \(number)") }
-        try await setup.indexer.watch()
+        await setup.indexer.watch()
         try await Task.sleep(for: .milliseconds(60))
         try setup.write("나중.png", "방금 찍은 것")
         #expect(try await setup.wait { try await setup.names("방금 찍은") == ["나중.png"] })
@@ -203,7 +204,7 @@ private struct Setup {
     @Test func doesNotWaitForASilentDisk() async throws {
         let silent = try TemporaryFolder(), gate = DispatchSemaphore(value: 0), scans = Mutex(0)
         let name = silent.url.lastPathComponent
-        let scanner = FolderScanner { if $0.path.contains(name) { scans.withLock { $0 += 1 }; gate.wait(); gate.signal() } }
+        let scanner = FolderScanner { if $0.contains(name) { scans.withLock { $0 += 1 }; gate.wait(); gate.signal() } }
         let setup = try await Setup(scanner: scanner, patience: .milliseconds(50))
         // 대답하지 않는 폴더를 먼저 훑게 한다.
         try await setup.library.removeFolder(try await setup.library.folders()[0].id)
@@ -211,7 +212,7 @@ private struct Setup {
         try await setup.library.addFolder(setup.folder.url, includingEveryImage: true)
         try setup.write("a.png", "요금 안내")
         try Data("배송 조회".utf8).write(to: silent.file("b.png"))
-        for _ in 0..<3 { try await setup.indexer.watch(); await setup.indexer.waitUntilDone() }
+        for _ in 0..<3 { await setup.indexer.watch(); await setup.indexer.waitUntilDone() }
         #expect(try await setup.names("요금") == ["a.png"])
         #expect(await setup.status().unreachable == [folder.id])
         #expect(scans.withLock { $0 } == 1, "창을 열 때마다 멈춘 스레드가 늘지 않는다")
@@ -224,24 +225,84 @@ private struct Setup {
         #expect(try await setup.wait { try await setup.names("환불") == ["c.png"] }, "감시도 걸려 있다")
     }
 
-    /// 읽는 도중에 디스크가 멈췄으면, 그 폴더의 남은 이미지까지 한 장씩 기다리지 않는다. 몇 번을 멈춰도 이미지를 포기하지 않는다.
+    /// 읽는 도중에 디스크가 멈췄으면, 그 폴더의 남은 이미지까지 한 장씩 기다리지 않는다. 대답하면 이어서 읽는다.
     @Test func leavesAFolderWhoseDiskStoppedWhileReading() async throws {
         let gate = DispatchSemaphore(value: 0), isSilent = Mutex(false)
         let setup = try await Setup(scanner: FolderScanner { _ in if isSilent.withLock({ $0 }) { gate.wait() } }, patience: .milliseconds(50))
-        for number in 0..<4 { try setup.write("\(number).png", "멈춤") }
+        for number in 0..<4 { try setup.write("\(number).png", "처음에 멈춤 \(number)") }
         await setup.reader.before(1) { isSilent.withLock { $0 = true } }
-        await setup.index()
-        for round in 1...5 {
-            try #require(await setup.wait { await setup.reader.read.count == round })
-            await setup.indexer.waitUntilDone()
-            #expect(await setup.status().unreachable.count == 1)
-            // 디스크가 대답해서 다시 훑지만, 읽다가 또 멈춘다.
-            if round < 5 { gate.signal() }
-        }
-        #expect(await Set(setup.reader.read).count == 1, "세 번을 넘겨도 포기하고 다음 것으로 가지 않는다")
-        #expect(try await setup.library.counts().waiting == 4)
+        for _ in 0..<3 { await setup.index() }
+        #expect(await setup.reader.read.count == 1)
+        #expect(await setup.status().unreachable.count == 1)
+
         isSilent.withLock { $0 = false }
         gate.signal()
+        #expect(try await setup.wait { try await setup.library.counts().read == 4 })
+    }
+
+    /// 뺀 폴더의 번호는 다음에 더한 폴더가 물려받는다. 멈춘 디스크까지 물려받으면 안 된다.
+    @Test func aNewFolderDoesNotInheritASilentDisk() async throws {
+        let gate = DispatchSemaphore(value: 0), other = try TemporaryFolder()
+        let setup = try await Setup(scanner: FolderScanner { if $0.hasSuffix("a.png") { gate.wait() } }, patience: .milliseconds(50))
+        let id = try await setup.library.folders()[0].id
+        try setup.write("a.png", "멈춤")
+        await setup.index()
+        try await setup.library.removeFolder(id)
+        try #require(try await setup.library.addFolder(other.url, includingEveryImage: true).id == id)
+        try Data("요금 안내".utf8).write(to: other.file("b.png"))
+        await setup.index()
+        #expect(try await setup.names("요금") == ["b.png"])
+        #expect(await setup.status().unreachable.isEmpty)
+        gate.signal()
+    }
+
+    /// 목록을 받는 데 늘 오래 걸리는 폴더. 읽히지 않는 이미지는 세 번 만에 포기하고 나머지를 읽는다.
+    @Test func givesUpOnABadImageInASlowFolder() async throws {
+        let setup = try await Setup(scanner: FolderScanner { if !$0.hasSuffix(".png") { usleep(80_000) } }, patience: .milliseconds(20))
+        try setup.write("a.png", "요금 안내")
+        try setup.write("b.png", "멈춤")
+        await setup.index()
+        #expect(try await setup.wait { try await setup.names("요금") == ["a.png"] })
+        #expect(await setup.reader.read.count { $0 == "b.png" } == Library.maximumAttempts)
+    }
+
+    /// 훑는 동안 온 신호를 잊으면, 그때 생긴 파일을 다음에 창을 열 때까지 찾지 못한다.
+    @Test func looksOnceMoreWhenAskedDuringASlowLook() async throws {
+        let scans = Mutex(0)
+        let setup = try await Setup(scanner: FolderScanner { _ in scans.withLock { $0 += 1 }; usleep(100_000) }, patience: .milliseconds(20))
+        await setup.indexer.scan()
+        try #require(await setup.wait { scans.withLock { $0 } == 1 })
+        for _ in 0..<3 { await setup.indexer.watch() }
+        try #require(await setup.wait { scans.withLock { $0 } == 2 })
+        await setup.index()
+        try setup.write("a.png", "요금 안내")
+        #expect(try await setup.wait { try await setup.names("요금") == ["a.png"] }, "감시도 걸려 있다")
+    }
+
+    /// 늘 오래 걸리는 폴더가 둘이면, 하나가 대답할 때마다 다른 하나를 다시 훑으며 끝나지 않을 수 있다.
+    @Test func twoSlowFoldersDoNotKeepItScanning() async throws {
+        let scans = Mutex(0), other = try TemporaryFolder()
+        let setup = try await Setup(scanner: FolderScanner { _ in scans.withLock { $0 += 1 }; usleep(60_000) }, patience: .milliseconds(20))
+        try await setup.library.addFolder(other.url, includingEveryImage: true)
+        try setup.write("a.png", "요금 안내")
+        try Data("요금 인상".utf8).write(to: other.file("b.png"))
+        await setup.index()
+        try #require(await setup.wait { try await setup.names("요금") == ["a.png", "b.png"] })
+        let before = scans.withLock { $0 }
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(scans.withLock { $0 } <= before + 1)
+    }
+
+    /// 훑는 사이에 디스크가 빠지거나 네트워크가 끊기면, 목록에는 나온 파일을 볼 수 없다. 지워진 것으로 알면 읽어 둔 글자를 버린다.
+    @Test func keepsTextOfFilesItCannotSee() async throws {
+        let setup = try await Setup()
+        for name in ["a.png", "b.png"] { try setup.write(name, "요금 안내") }
+        await setup.index()
+        // 이렇게 막은 파일도 목록에는 나온다.
+        try Process.run(URL(filePath: "/bin/chmod"), arguments: ["+a", "everyone deny readattr", setup.folder.file("a.png").path]).waitUntilExit()
+        try FileManager.default.removeItem(at: setup.folder.file("b.png"))
+        await setup.index()
+        #expect(try await setup.names("요금") == ["a.png"])
     }
 
     /// 디스크를 폴더 자리에 바로 붙여 쓰다가 떼면 빈 폴더가 남는다. 이미지를 모두 지운 것과는 다르다.
@@ -277,7 +338,7 @@ private struct Setup {
         try setup.write("a.png", "요금 안내")
         #expect(chmod(setup.folder.url.path, 0) == 0)
         defer { chmod(setup.folder.url.path, 0o700) }
-        try await setup.indexer.watch()
+        await setup.indexer.watch()
         try await Task.sleep(for: .seconds(1))
         await setup.indexer.waitUntilDone()
         #expect(await setup.status().unreachable.count == 1)
@@ -289,12 +350,12 @@ private struct Setup {
         let setup = try await Setup(), files = FileManager.default
         let folder = setup.folder.file("디스크/사진/스크린샷")
         try await setup.library.addFolder(folder, includingEveryImage: true)
-        try await setup.indexer.watch()
+        await setup.indexer.watch()
         await setup.indexer.waitUntilDone()
         #expect(await setup.status().unreachable.count == 1)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data("요금 안내".utf8).write(to: folder.appending(path: "a.png"))
-        try await setup.indexer.watch()
+        await setup.indexer.watch()
         #expect(try await setup.wait { try await setup.names("요금") == ["a.png"] })
         try Data("배송 조회".utf8).write(to: folder.appending(path: "b.png"))
         #expect(try await setup.wait { try await setup.names("배송") == ["b.png"] }, "이제는 신호가 온다")
@@ -305,11 +366,11 @@ private struct Setup {
         let setup = try await Setup(), files = FileManager.default
         let parent = try TemporaryFolder(), place = parent.file("옮긴 곳")
         try setup.write("a.png", "요금 안내")
-        try await setup.indexer.watch()
+        await setup.indexer.watch()
         #expect(try await setup.wait { try await setup.names("요금") == ["a.png"] })
         try files.moveItem(at: setup.folder.url, to: place)
         try await setup.library.moveFolder(try await setup.library.folders()[0].id, to: place)
-        try await setup.indexer.watch()
+        await setup.indexer.watch()
         await setup.indexer.waitUntilDone()
         try Data("배송 조회".utf8).write(to: place.appending(path: "b.png"))
         #expect(try await setup.wait { try await setup.names("배송") == ["b.png"] })
@@ -391,7 +452,7 @@ private struct Setup {
         try await library.addFolder(folder.url)
         let tool = Bundle(for: TemporaryFolder.self).bundleURL.deletingLastPathComponent().appending(path: "shotsearch")
         let indexer = Indexer(library: library, reader: Worker(executable: tool))
-        try await indexer.watch()
+        await indexer.watch()
         await indexer.waitUntilDone()
         let sample = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../eval/images/img-074.png").standardizedFileURL
         try await Task.sleep(for: .milliseconds(500))
@@ -446,7 +507,7 @@ private struct Setup {
         let library = try Library(at: nil)
         let scanner = FolderScanner()
         func names(_ every: Bool) async throws -> Set<String> {
-            Set(try scanner.scan(try await library.addFolder(place.url, includingEveryImage: every)).map { $0.path.precomposedStringWithCanonicalMapping })
+            Set(try scanner.scan(try await library.addFolder(place.url, includingEveryImage: every)).list.map { $0.path.precomposedStringWithCanonicalMapping })
         }
         #expect(try await names(false) == ["스크린샷 1.png", "Screenshot 2.png", "표시.png", "스크린샷 자모.png", "IMG_0001.PNG", "SCR-20260212-illj.png"])
         #expect(try await names(true) == ["스크린샷 1.png", "Screenshot 2.png", "표시.png", "스크린샷 자모.png", "IMG_0001.PNG", "SCR-20260212-illj.png", "여행.png"])
@@ -484,21 +545,21 @@ private struct Setup {
 
         var folder = try await library.addFolder(place.url)
         var scanner = FolderScanner()
-        let known = try FolderScanner().scan(folder)
+        let known = try FolderScanner().scan(folder).list
         #expect(names(known) == screenshots)
         try setReadable(false)
-        #expect(names(try scanner.scan(folder, known: known)) == screenshots, "알던 것은 그대로 둔다")
-        #expect(try scanner.scan(folder).isEmpty, "모르던 것은 아직 넣지 않는다")
+        #expect(names(try scanner.scan(folder, known: known).list) == screenshots, "알던 것은 그대로 둔다")
+        #expect(try scanner.scan(folder).list.isEmpty, "모르던 것은 아직 넣지 않는다")
         try setReadable(true)
-        #expect(names(try scanner.scan(folder)) == screenshots, "열 수 있게 되면 다시 본다")
+        #expect(names(try scanner.scan(folder).list) == screenshots, "열 수 있게 되면 다시 본다")
 
         // 모든 이미지를 넣다가 스크린샷만으로 바꾸면, 목록에 있다고 해서 스크린샷인 것은 아니다.
         folder = try await library.addFolder(place.url, includingEveryImage: true)
         scanner = FolderScanner()
-        let everything = try scanner.scan(folder)
+        let everything = try scanner.scan(folder).list
         #expect(names(everything) == screenshots.union(["여행.PNG"]))
         try setReadable(false)
-        #expect(try scanner.scan(try await library.addFolder(place.url), known: everything).isEmpty)
+        #expect(try scanner.scan(try await library.addFolder(place.url), known: everything).list.isEmpty)
         try setReadable(true)
     }
 }

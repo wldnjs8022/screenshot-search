@@ -141,10 +141,11 @@ private func draw(_ texts: [(String, x: Double, y: Double)], width: Int, height:
     @Test func closesTheFileBeforeLookingForText() throws {
         let folder = try TemporaryFolder(), name = "\(UUID().uuidString).png"
         try draw([("열린 파일", x: 60, y: 60)], width: 900, height: 300, size: 40, to: folder.file(name))
+        let path = UnsafeMutablePointer<CChar>.allocate(capacity: Int(MAXPATHLEN))
+        defer { path.deallocate() }
         var isOpen: [Bool] = []
         _ = try TextReader.read(folder.file(name)) {
-            var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-            isOpen.append((0..<256).contains { fcntl($0, F_GETPATH, &path) == 0 && String(cString: path).hasSuffix(name) })
+            isOpen.append((0..<256).contains { fcntl($0, F_GETPATH, path) == 0 && String(cString: path).hasSuffix(name) })
         }
         #expect(isOpen == [true, false], "파일을 읽을 때 한 번, 글자를 찾은 뒤에 한 번")
     }
